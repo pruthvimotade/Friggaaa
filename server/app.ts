@@ -175,7 +175,7 @@ app.get("/api/dashboard", async (_, res) => {
         Number(p.followDays || 7),
       ),
   );
-  res.json({
+  res.set("Cache-Control", "no-store").json({
     profile: p,
     jobs: feed,
     companies,
@@ -273,6 +273,10 @@ route("companies", async (b) => {
         .optional(),
     })
     .parse(b);
+  if (b.key && (await one(Company, id.parse(b.key))).key !== hash(norm(v.name)))
+    throw new Problem(
+      "Create a separate company to change the employer identity",
+    );
   const c = await company(v.name);
   Object.assign(c, v);
   return c.save();
@@ -340,7 +344,13 @@ route("applications", async (b) => {
         .optional(),
     })
     .parse(b);
-  await one(Job, v.key);
+  const target = await one(Job, v.key);
+  if (
+    v.details?.contact &&
+    (await one(Contact, id.parse(v.details.contact))).companyId !==
+      target.companyId
+  )
+    throw new Problem("Contact must belong to this employer");
   const a = await Application.findOne({ key: v.key });
   if (a && stages.indexOf(v.stage) < stages.indexOf(a.stage) && !v.correction)
     throw new Problem("Enter a reason to move backwards");
@@ -489,7 +499,10 @@ const task = z.object({
 });
 route("messages", async (b) => {
   const m = mail.parse(b),
-    v = task.parse(b),
+    v =
+      b.eventOnly === true
+        ? task.parse({ job: b.job, title: "Event", due: m.received })
+        : task.parse(b),
     e = analyze(m.subject + "\n" + m.body, m.received, m.zone);
   if (e.category === "Unrelated")
     throw new Problem("No recruitment event identified");
@@ -500,12 +513,19 @@ route("messages", async (b) => {
     {
       $setOnInsert: {
         job: v.job,
-        data: { ...e, sender: m.sender, subject: m.subject, confirmed: v.due },
+        data: {
+          ...e,
+          sender: m.sender,
+          subject: m.subject,
+          confirmed: b.eventOnly === true ? null : v.due,
+        },
       },
     },
     { upsert: true },
   );
   const event = await one(Message, key);
+  if (b.eventOnly === true || !event.data.confirmed)
+    return { duplicate: !result.upsertedCount };
   await Task.updateOne(
     { key },
     {
@@ -546,13 +566,11 @@ app.get(/^(?!\/api).*/, (_, res) =>
 app.use(((err: any, _req, res, _next) => {
   void _next;
   if (err instanceof z.ZodError)
-    return res
-      .status(400)
-      .json({
-        error: err.issues
-          .map((i) => i.path.join(".") + " — " + i.message)
-          .join("\n"),
-      });
+    return res.status(400).json({
+      error: err.issues
+        .map((i) => i.path.join(".") + " — " + i.message)
+        .join("\n"),
+    });
   const status =
     err instanceof Problem
       ? err.status
@@ -563,16 +581,14 @@ app.use(((err: any, _req, res, _next) => {
           : 500;
   if (status === 500)
     console.error(JSON.stringify({ event: "request failed", type: err.name }));
-  res
-    .status(status)
-    .json({
-      error:
-        err instanceof Problem
-          ? err.message
-          : status === 409
-            ? "Duplicate record"
-            : status === 500
-              ? "Service unavailable. Check database."
-              : "Invalid or oversized request",
-    });
+  res.status(status).json({
+    error:
+      err instanceof Problem
+        ? err.message
+        : status === 409
+          ? "Duplicate record"
+          : status === 500
+            ? "Service unavailable. Check database."
+            : "Invalid or oversized request",
+  });
 }) as express.ErrorRequestHandler);

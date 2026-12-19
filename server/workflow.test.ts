@@ -276,3 +276,16 @@ test("contact suppression blocks drafts and mismatched employers", async () => {
     intent: "Direct application",
   }).expect(400);
 });
+test("save an acknowledgment without inventing a deadline", async () => {
+  await post("messages", {
+    ...mail,
+    body: "Thank you for applying",
+    eventOnly: true,
+  }).expect(200);
+  expect((await read()).messages[0].data.confirmed).toBeNull();
+  expect(await Task.countDocuments()).toBe(0);
+});
+test("invalid experience and grades require correction", async () => {
+  await post("profile", { name: "Demo", cgpa: "11", scale: "10" }).expect(400);
+  await post("jobs", { rows: [{ ...base, min: "3", max: "1" }] }).expect(400);
+});

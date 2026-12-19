@@ -37,50 +37,46 @@ export function extract(raw: string) {
   );
   return {
     kind,
-    rows: titles
-      .slice(0, 30)
-      .map((title) => ({
-        company,
-        title: title.replace(/ at .*/i, "").replace(/Interns$/i, "Intern"),
-        postId: hash(raw.trim()),
-        description: raw,
-        location:
-          field("locations?") ||
-          get(/\b(Pune|Mumbai|Hyderabad|Bengaluru|Pan India)\b/i),
-        type: /intern/i.test(title) ? "Internship" : field("type"),
-        mode: get(/(remote|hybrid|on.site|work from office)/i),
-        skills: many ? "" : field("(?:required )?skills"),
-        preferred: many ? "" : field("preferred(?: skills)?"),
-        batches: many
-          ? ""
-          : field("(?:eligible )?batch(?:es)?|years? of graduation"),
-        degree: many ? "" : field("degree"),
-        cutoff: many
-          ? ""
-          : get(
-              /^(?!.*preferred).*?cgpa\s*(?:[:>=-]|of|minimum|\s)*([\d.]+)/im,
-            ),
-        min: many
-          ? ""
-          : range?.[1] ||
-            get(/minimum (\d+) years/i) ||
-            (/freshers?|no (?:prior )?experience/i.test(raw) ? "0" : ""),
-        max: many ? "" : range?.[2] || "",
-        pay: many
-          ? ""
-          : field("stipend|salary|compensation|ctc") ||
-            get(
-              /((?:INR |₹)?[\d,]+(?:[-–]\d+)?k?\s*(?:LPA|lakhs annually|per month|\/month)|(?:un)?paid internship)/i,
-            ),
-        duration: field("duration"),
-        deadline: field("deadline|apply by"),
-        email: route,
-        apply: get(/apply[^\n]*?(https?:\/\/[^\s]+)/i),
-        instructions: get(/^(.*(?:apply|send your|submit your).*)$/im),
-        poster: field("poster"),
-        published: field("published"),
-        source: "Hiring post",
-      })),
+    rows: titles.slice(0, 30).map((title) => ({
+      company,
+      title: title.replace(/ at .*/i, "").replace(/Interns$/i, "Intern"),
+      postId: hash(raw.trim()),
+      description: raw,
+      location:
+        field("locations?") ||
+        get(/\b(Pune|Mumbai|Hyderabad|Bengaluru|Pan India)\b/i),
+      type: /intern/i.test(title) ? "Internship" : field("type"),
+      mode: get(/(remote|hybrid|on.site|work from office)/i),
+      skills: many ? "" : field("(?:required )?skills"),
+      preferred: many ? "" : field("preferred(?: skills)?"),
+      batches: many
+        ? ""
+        : field("(?:eligible )?batch(?:es)?|years? of graduation"),
+      degree: many ? "" : field("degree"),
+      cutoff: many
+        ? ""
+        : get(/^(?!.*preferred).*?cgpa\s*(?:[:>=-]|of|minimum|\s)*([\d.]+)/im),
+      min: many
+        ? ""
+        : range?.[1] ||
+          get(/minimum (\d+) years/i) ||
+          (/freshers?|no (?:prior )?experience/i.test(raw) ? "0" : ""),
+      max: many ? "" : range?.[2] || "",
+      pay: many
+        ? ""
+        : field("stipend|salary|compensation|ctc") ||
+          get(
+            /((?:INR |₹)?[\d,]+(?:[-–]\d+)?k?\s*(?:LPA|lakhs annually|per month|\/month)|(?:un)?paid internship)/i,
+          ),
+      duration: field("duration"),
+      deadline: field("deadline|apply by"),
+      email: route,
+      apply: get(/apply[^\n]*?(https?:\/\/[^\s]+)/i),
+      instructions: get(/^(.*(?:apply|send your|submit your).*)$/im),
+      poster: field("poster"),
+      published: field("published"),
+      source: "Hiring post",
+    })),
   };
 }
 export function analyze(body: string, received: string, zone: string) {
@@ -134,14 +130,12 @@ export function analyze(body: string, received: string, zone: string) {
       { zone, locale: "en" },
     );
     if (parsed.isValid)
-      due = start
-        .plus({ days: 1 })
-        .set({
-          hour: parsed.hour,
-          minute: parsed.minute,
-          second: 0,
-          millisecond: 0,
-        });
+      due = start.plus({ days: 1 }).set({
+        hour: parsed.hour,
+        minute: parsed.minute,
+        second: 0,
+        millisecond: 0,
+      });
   }
   const evidence =
     body

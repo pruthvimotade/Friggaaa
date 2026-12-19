@@ -223,6 +223,23 @@ export function Mailbox() {
                 {review.review ? "Needs review" : fmt(review.due)}
               </h2>
               <pre>{review.evidence}</pre>
+              {review.category !== "Unrelated" && (
+                <button
+                  className="outline"
+                  onClick={async () => {
+                    if (
+                      await save("messages", {
+                        ...review.mail,
+                        job: review.job,
+                        eventOnly: true,
+                      })
+                    )
+                      set(null);
+                  }}
+                >
+                  Save event without task
+                </button>
+              )}
               <p>
                 {review.link} {review.duration} · Confirm time in {zone}
               </p>
@@ -265,7 +282,9 @@ export function Mailbox() {
               <div>
                 {m.data.subject || m.data.category}
                 <p>{m.data.evidence}</p>
-                <p>{fmt(m.data.confirmed)}</p>
+                <p>
+                  {m.data.confirmed ? fmt(m.data.confirmed) : "No deadline"}
+                </p>
               </div>
               <Remove path={"messages/" + m.key} />
             </div>

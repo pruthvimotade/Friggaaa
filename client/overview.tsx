@@ -589,6 +589,21 @@ export function Analytics() {
       ["Sent", "Replied", "Bounced"].includes(a.outreach),
     );
   const gaps = list(d.jobs.flatMap((j) => j.missing).join(","));
+  const replies = sent.filter((a) => a.outreach === "Replied");
+  const times = replies.flatMap((a) => {
+    const sentAt = a.history.find((h: Row) => h.outreach === "Sent")?.at;
+    const repliedAt = a.history.find(
+      (h: Row) => h.outreach === "Replied" && h.at >= sentAt,
+    )?.at;
+    return repliedAt
+      ? [(Date.parse(repliedAt) - Date.parse(sentAt)) / 3600000]
+      : [];
+  });
+  const interviews = submitted.filter((a) =>
+    a.history.some((h: Row) => h.stage === "Interview"),
+  );
+  const rate = (hits: number, total: number) =>
+    total ? Math.round((100 * hits) / total) + "%" : "Unknown";
   const weeks = [3, 2, 1, 0].map((n) => {
     const start = local().startOf("week").minus({ weeks: n });
     return {
@@ -637,6 +652,22 @@ export function Analytics() {
             {sent.filter((a) => a.outreach === "Replied").length} replies ·{" "}
             {sent.filter((a) => a.positive).length} positive / {sent.length}{" "}
             marked sent, bounced or replied
+          </p>
+          <p>
+            Reply rate · {rate(replies.length, sent.length)} of {sent.length}{" "}
+            outreach records
+          </p>
+          <p>
+            Mean reply time ·{" "}
+            {times.length
+              ? (times.reduce((a, b) => a + b) / times.length).toFixed(1) +
+                " hours"
+              : "Unknown"}{" "}
+            ({times.length} dated pairs)
+          </p>
+          <p>
+            Interview conversion · {rate(interviews.length, submitted.length)}{" "}
+            of {submitted.length} submitted
           </p>
           <h2>Missing skills</h2>
           {[...new Set(gaps)].map((g) => (

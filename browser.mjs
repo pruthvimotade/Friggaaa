@@ -32,6 +32,7 @@ try {
     for (const name of [
       "Discover",
       "Opportunities",
+      "Companies",
       "Contacts",
       "Applications",
       "Inbox",
@@ -105,6 +106,34 @@ try {
     .getByText(company + " assessment", { exact: true })
     .first()
     .waitFor();
+  await p.locator("aside a").filter({ hasText: "Applications" }).click();
+  await p.locator(".board button").filter({ hasText: company }).click();
+  await p.locator("[name=stage]").selectOption("Assessment");
+  await p.locator("dialog form button.primary").click();
+  await p.waitForSelector("dialog", { state: "hidden" });
+  await p.reload();
+  await p
+    .locator(".board>div")
+    .filter({ hasText: "Assessment" })
+    .locator("button")
+    .filter({ hasText: company })
+    .waitFor();
+  await p.locator("aside a").filter({ hasText: "Profile" }).click();
+  await fill("name", "Demo Candidate");
+  await click("Save");
+  await p.getByRole("status").waitFor();
+  await p.reload();
+  await p.waitForSelector("[name=name]");
+  assert.equal(await p.locator("[name=name]").inputValue(), "Demo Candidate");
+  await p.route("**/api/dashboard", (route) =>
+    route.fulfill({ status: 503, json: { error: "Test outage" } }),
+  );
+  await p.reload();
+  await p.getByText(/Loading workspace/).waitFor();
+  await p.getByText(/Unable to load/).waitFor();
+  await p.unroute("**/api/dashboard");
+  await click("Retry");
+  await p.waitForSelector("[name=name]");
   assert.deepEqual(errors, []);
   console.log("Journey passed");
 } catch (e) {
