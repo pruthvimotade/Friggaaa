@@ -1,1 +1,5 @@
-{"name":"@os/client","private":true,"type":"module"}
+{
+  "name": "@os/client",
+  "private": true,
+  "type": "module"
+}
