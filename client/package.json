@@ -1,0 +1,5 @@
+{
+  "name": "@os/client",
+  "private": true,
+  "type": "module"
+}
