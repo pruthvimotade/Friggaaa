@@ -35,7 +35,7 @@ import {
   words,
 } from "./ui";
 import { Tasks } from "./schedule";
-const active = (j: Row) => !j.mergedInto && !j.facts.archived;
+const active = (j: Row) => !j.expiredAt && !j.mergedInto && !j.facts.archived;
 const rank = (a: Row, b: Row) =>
   (b.score ?? -1) - (a.score ?? -1) || b.coverage - a.coverage;
 function Pipeline() {
@@ -276,6 +276,8 @@ function JobRows({
           <button className="grow" onClick={() => open("Opportunity", j)}>
             <div>
               <h3>{j.title}</h3>
+              {j.expiredAt ? <p>Expired · {fmt(j.expiredAt)}</p> :
+                j.boards?.length > 0 && <p>Last seen {fmt(j.lastSeen)}</p>}
               <p>
                 {[j.company, j.facts.location, j.facts.mode]
                   .filter(Boolean)
@@ -322,7 +324,7 @@ export function Feed({ initial }: { initial: string }) {
     }),
     [page, num] = useState(0);
   const selects: Row = {
-    show: ["Active", "Saved", "Archived", "Merged", "All"],
+    show: ["Active", "Saved", "Archived", "Expired", "Merged", "All"],
     eligibility: ["Eligible", "Needs review", "Ineligible"],
     sort: ["Best fit", "Newest", "Coverage"],
   };
@@ -338,7 +340,7 @@ export function Feed({ initial }: { initial: string }) {
     .filter(
       (j) =>
         (f.show === "All" ||
-          (f.show === "Merged"
+          (f.show === "Expired" ? j.expiredAt : f.show === "Merged"
             ? j.mergedInto
             : f.show === "Archived"
               ? j.facts.archived
@@ -539,10 +541,17 @@ export function Detail({ j }: { j: Row }) {
         <pre>{f.description}</pre>
       </section>
       <p>
-        Discovered {fmt(j.createdAt)} · Last seen{" "}
+        Discovered {fmt(j.firstSeen || j.createdAt)} · Last seen{" "}
         {fmt(j.lastSeen || j.createdAt)} · Updated {fmt(j.updatedAt)} ·{" "}
         {j.change}
       </p>
+      {j.expiredAt && <p>Expired after repeated complete scans · {fmt(j.expiredAt)}</p>}
+      {Object.values<Row>(j.observations || {}).map(o => (
+        <p key={o.board}>
+          {o.board} · First seen {fmt(o.firstSeen)} · Last seen {fmt(o.lastSeen)}
+          {o.misses > 0 && " · Missing in " + o.misses + " complete scans"}
+        </p>
+      ))}
       {[j, ...related]
         .flatMap((o) => o.refs)
         .map((r, i) => (

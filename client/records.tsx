@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { ResumeStudio } from "./resumes";
+import { GmailDraft } from "./gmail";
+import { Research } from "./recruiting";
 import { profile, stages, statuses, intents, norm } from "../shared/domain";
 import {
   useOS,
@@ -50,6 +53,7 @@ export function Records({ page }: { page: string }) {
           }}
           submit={(v) => save("profile", v)}
         />
+        <ResumeStudio />
       </section>
     );
   }
@@ -174,7 +178,8 @@ export function Editor({ kind, item: i }: { kind: string; item: Row }) {
     </label>
   );
   const recipients = options(
-    d.contacts.filter((c) => c.companyId === j?.companyId),
+    d.contacts.filter((c) => c.companyId === j?.companyId).sort((a, b) =>
+      Number(!!b.email && b.email === j?.facts.email) - Number(!!a.email && a.email === j?.facts.email)),
     (r) => r.name + " · " + r.email + " · " + r.status,
   );
   const details = (v: Row, keys: string) =>
@@ -262,6 +267,7 @@ export function Editor({ kind, item: i }: { kind: string; item: Row }) {
           />
           {i.key && (
             <>
+              <Research key={i.key} company={i} />
               <button onClick={() => open("Contact", { companyId: i.key })}>
                 Add contact
               </button>
@@ -307,6 +313,8 @@ export function Editor({ kind, item: i }: { kind: string; item: Row }) {
               })
             }
           />
+          {i.key && d.companies.filter(c => c.key === i.companyId).map(c =>
+            <Research key={i.key} company={c} contact={i} />)}
           {i.key && <Remove path={"contacts/" + i.key} />}
         </>
       ) : kind === "New draft" ? (
@@ -339,7 +347,7 @@ export function Editor({ kind, item: i }: { kind: string; item: Row }) {
           <p>
             To ·{" "}
             {d.contacts.find((c) => c.key === i.contact)?.email || "No address"}{" "}
-            · Local only. Sent records a manual action.
+            · Sent records a manual action.
           </p>
           <Form
             fields="contact subject body resume status"
@@ -370,6 +378,7 @@ export function Editor({ kind, item: i }: { kind: string; item: Row }) {
             </button>
             <Remove path={"drafts/" + i.key} />
           </div>
+          <GmailDraft key={i.key} draft={i} />
           {i.history?.map((h: Row, n: number) => (
             <details key={n}>
               <summary>

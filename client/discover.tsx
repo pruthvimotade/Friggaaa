@@ -55,6 +55,7 @@ function Review({ data, reset }: { data: Row; reset: () => void }) {
                   <textarea value={r[k] || ""} readOnly rows={5} />
                 ) : (
                   <input
+                    readOnly={k === "url" && !!data.suggestion}
                     value={r[k] || ""}
                     onChange={(e) =>
                       set(
@@ -95,7 +96,7 @@ function Review({ data, reset }: { data: Row; reset: () => void }) {
           className="primary"
           disabled={!ok || !rows.length || valid.some((v) => !v.success)}
           onClick={async () => {
-            const results = await save("jobs", { rows });
+            const results = await save("jobs", { rows, confirmed: ok, suggestion: data.suggestion });
             if (results) {
               toast(
                 results.filter((v: Row) => !v.duplicate).length +
@@ -228,13 +229,34 @@ export function Discover() {
             />
           </section>
           <CSV review={set} />
+          <section className="discovery">
+            <h2>Pending post review</h2>
+            {!d.suggestions.length && <p>No links awaiting review.</p>}
+            {d.suggestions.map(item => (
+              <details key={item.key}>
+                <summary>Pending · {item.url.split("/").pop()}</summary>
+                <a href={item.url} target="_blank" rel="noreferrer">Open original post ↗</a>
+                <p>Found {fmt(item.createdAt)} · Last seen {fmt(item.lastSeen)}</p>
+                <p>Paste only authorized details. A search result does not verify a vacancy.</p>
+                <Form fields="body" required="body" action="Review post"
+                  submit={async v => {
+                    const result = await api("extract", v);
+                    set({ ...result, suggestion: item.key,
+                      rows: result.rows.map((r: Row) => ({ ...r, url: item.url })),
+                    });
+                  }} />
+                <button onClick={() => save("suggestions/" + item.key + "/dismiss", {})}>
+                  Dismiss link
+                </button>
+              </details>
+            ))}
+          </section>
         </div>
         <section>
           <h2>Find hiring posts</h2>
           <p>
-            Search index API unavailable. Save a query to open a manual Google
-            search. Results may be incomplete. Freshness refers to search
-            results only.
+            {d.searchBlock || "Live Brave index available"} · Manual search is always available.
+            Coverage is partial. Search freshness is separate from publication.
           </p>
           <Form
             fields="intent candidate role location exclude days"
@@ -250,7 +272,7 @@ export function Discover() {
             action="Save search"
             submit={(v) => save("searches", v)}
           />
-          {d.searches.map(({ key, data: v }) => {
+          {d.searches.map(({ key, data: v, hours, enabled, last, next, error }) => {
             const q =
               "site:linkedin.com/posts " +
               [v.intent, v.candidate, v.role, v.location]
@@ -259,9 +281,9 @@ export function Discover() {
                 .join(" ") +
               (v.exclude ? " -" + v.exclude : "");
             return (
+              <div className="discovery" key={key}>
               <a
                 className="line"
-                key={key}
                 target="_blank"
                 rel="noreferrer"
                 href={
@@ -271,8 +293,18 @@ export function Discover() {
                   v.days
                 }
               >
-                {q} · {v.days}d ↗
+                Manual · {q} · {v.days}d ↗
               </a>
+              <p>{enabled ? d.searchBlock || "Live index enabled" : "Index off"} · Last success {fmt(last)}</p>
+              {enabled && hours > 0 && !d.searchBlock && <p>Next {fmt(next)}</p>}
+              {error && <p className="red">{error}</p>}
+              <Form key={String(enabled) + ":" + hours} fields="enabled hours"
+                initial={{ enabled: !!enabled, hours: String(hours || 0) }}
+                required="hours" action="Update search schedule"
+                submit={options => save("searches", { ...v, ...options })} />
+              <button className="outline" disabled={!enabled || !!d.searchBlock}
+                onClick={() => save("searches/" + key + "/run", {})}>Run search</button>
+              </div>
             );
           })}
         </section>
@@ -287,9 +319,10 @@ export function SettingsPage() {
       <h1>Settings</h1>
       <div className="grid2">
         <section>
-          <h2>Public Greenhouse boards</h2>
+          <h2>Public job boards</h2>
           <p>
-            Enter an approved board token. Set hours to 0 for manual collection.
+            Use an approved Greenhouse token, lever:company or ashby:company.
+            Zero hours keeps collection manual.
             “fixture” and “failure” are simulations.
           </p>
           <Form
@@ -300,14 +333,21 @@ export function SettingsPage() {
             submit={(v) => save("sources", v)}
           />
           {d.sources.map((s) => (
-            <div className="line" key={s.key}>
+            <div className="discovery" key={s.key}>
               <div>
-                {s.key} · {s.type}
+                {s.key} · {s.type === "Simulation" ? "Simulation" : "Live · " + s.type}
                 <p>
                   Last success {fmt(s.last)} · Next{" "}
                   {s.hours ? fmt(s.next) : "Manual"}
                 </p>
                 <p className="red">{s.error}</p>
+                <details>
+                  <summary>Edit board schedule</summary>
+                  <Form key={s.hours + ":" + s.priority} fields="hours priority"
+                    initial={{ hours: s.hours, priority: s.priority }}
+                    required="hours" action="Update board"
+                    submit={v => save("sources", { key: s.key, ...v })} />
+                </details>
               </div>
               <button
                 className="outline"
@@ -319,9 +359,8 @@ export function SettingsPage() {
           ))}
           <h2>Private workspace</h2>
           <p>
-            Local only. Gmail, AI, contact providers and social index
-            disconnected. Use pasted messages and manual contacts. No email is
-            sent.
+            Local workspace. {d.searchBlock || "Live index configured"}.
+            Use pasted messages and manual contacts. No email is sent.
           </p>
           {["jobs", "tasks"].map((k) => (
             <a
@@ -338,11 +377,21 @@ export function SettingsPage() {
           ))}
         </section>
         <section>
+          <h2>Daily request budgets</h2>
+          {d.contactProviders.map(p => <p key={p.provider}>{p.provider} · {p.reason || "Configured · approval required per request"}</p>)}
+          <p>Resets at midnight UTC. Each page uses one request.</p>
+          {d.budgets.map(b => (
+            <p key={b.provider}>{b.provider} · {b.remaining} of {b.limit} remaining
+              {Date.parse(b.cooldown) > Date.now() && " · Paused until " + fmt(b.cooldown)}
+            </p>
+          ))}
           <h2>Scan history</h2>
           {d.runs.map((r) => (
             <div className="line" key={r.key}>
               <div>
-                {r.source} · {r.state} · Attempt {r.attempt}
+                {r.source.startsWith("search:") ?
+                  "Index · " + (d.searches.find(s => s.key === r.source.slice(7))?.data.role || "Hiring posts")
+                  : r.source} · {r.state} · Attempt {r.attempt}
                 <p>
                   {fmt(r.updatedAt)} · {r.duration} ms {r.error}
                 </p>

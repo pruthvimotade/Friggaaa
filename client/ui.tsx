@@ -22,6 +22,10 @@ export type Data = {
   runs: Row[];
   sources: Row[];
   searches: Row[];
+  budgets: Row[];
+  contactProviders: Row[];
+  suggestions: Row[];
+  searchBlock: string;
   follow: string[];
 };
 export async function api(
@@ -85,6 +89,8 @@ export const words = (k: string) =>
       job: "Opportunity",
       companyId: "Company",
       key: "Board identifier",
+      hours: "Interval in hours (0 for manual)",
+      enabled: "Enable index requests",
       body: "Message",
       zone: "Timezone",
       roles: "Preferred roles",
@@ -170,7 +176,7 @@ export function Form({
                 <input
                   {...props}
                   type={
-                    ["watch", "done", "positive", "archived"].includes(k)
+                    ["watch", "done", "positive", "archived", "enabled"].includes(k)
                       ? "checkbox"
                       : ["received", "due"].includes(k)
                         ? "datetime-local"

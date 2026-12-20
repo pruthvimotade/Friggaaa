@@ -29,3 +29,7 @@ Review your submission before uploading.
 Analyze, verify the linked application and confirm the task. Show 20 December 2026 at 1:20 PM IST. This fixed example may appear overdue. Use All dates in Calendar and open the task. Refresh to show persistence.
 
 **3:10–4:00** In Settings run failure and fixture separately and wait for the history refresh. For a genuine published-board scan, use an approved Greenhouse token such as `greenhouse`, hours 0, Save source, then Scan. Show run counts separately from simulations. End with Analytics, npm test and the evidence log. Clearly identify outstanding CodeZero evidence.
+
+## Stage 1 discovery walkthrough
+
+Use the disposable QA workspace. In Discover save a search and show that the manual link remains usable while index access is disabled. In Settings inspect daily limits. Run the failure simulation and then the fixture twice. Show one stored vacancy and zero added on replay. Compare publication, first discovery and most recent observation. Demonstrate schedule controls with the fixture, then return to manual. Live boards and index review are conditional on permission. Never describe fixture data as live.

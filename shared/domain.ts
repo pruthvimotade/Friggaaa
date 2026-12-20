@@ -164,6 +164,13 @@ export function money(s: string) {
     high: m[3] ? +m[3] * (lakh ? 100000 : m[4] ? 1000 : 1) : undefined,
   };
 }
+
+// Requisitions can cover multiple postings. Never infer identity from one alone.
+export function corroborates(a: JobInput, b: JobInput) {
+  return norm(a.title) === norm(b.title) &&
+    !!norm(a.location) && norm(a.location) === norm(b.location) &&
+    (!a.type || !b.type || norm(a.type) === norm(b.type));
+}
 export function match(p: Candidate, j: JobInput) {
   const failed: string[] = [],
     passed: string[] = [],

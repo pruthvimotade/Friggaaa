@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { GmailInbox, Proposal } from "./gmail";
 import { Circle, CheckCircle2, ChevronLeft, ChevronRight } from "lucide-react";
 import {
   Form,
@@ -6,6 +7,7 @@ import {
   Dialog,
   Row,
   Remove,
+  label,
   options,
   api,
   local,
@@ -201,6 +203,7 @@ export function Mailbox() {
       <h1>Inbox</h1>
       <div className="grid2">
         <section>
+          <GmailInbox review={set} />
           <h2>Import recruitment email</h2>
           <p>
             Paste an authorized message. Only a short excerpt and event details
@@ -217,12 +220,22 @@ export function Mailbox() {
             }}
           />
           {review && (
-            <div key={JSON.stringify(review)}>
+            <div key={review.mail.gmailId || review.mail.received + review.mail.subject + review.category}>
               <h2>
                 {review.category} ·{" "}
                 {review.review ? "Needs review" : fmt(review.due)}
               </h2>
+              <p>{review.mail.sender} · {review.mail.subject}</p>
               <pre>{review.evidence}</pre>
+              {review.proposal?.stage && <p>Suggested stage · {review.proposal.stage}</p>}
+              {review.proposal?.outreach && <p>Suggested outreach · {review.proposal.outreach}</p>}
+              <label>Link event to application
+                <select name="job" value={review.job} onChange={e => set({ ...review, job: e.target.value })}>
+                  <option value="">Unlinked</option>
+                  {d.jobs.filter(j => j.application).map(j =>
+                    <option key={j.key} value={j.key}>{label(j)}</option>)}
+                </select>
+              </label>
               {review.category !== "Unrelated" && (
                 <button
                   className="outline"
@@ -230,6 +243,7 @@ export function Mailbox() {
                     if (
                       await save("messages", {
                         ...review.mail,
+                        confirmed: true,
                         job: review.job,
                         eventOnly: true,
                       })
@@ -245,15 +259,11 @@ export function Mailbox() {
               </p>
               {review.category !== "Unrelated" && (
                 <Form
-                  fields="title job due priority checklist notes"
+                  fields="title due priority checklist notes"
                   required="title due"
-                  choices={{
-                    priority,
-                    job: options(d.jobs.filter((j) => j.application)),
-                  }}
+                  choices={{ priority }}
                   initial={{
                     title: review.mail.subject || review.category,
-                    job: review.job,
                     due: review.due ? inputDate(review.due) : "",
                     priority: "High",
                     checklist:
@@ -265,6 +275,8 @@ export function Mailbox() {
                       await save("messages", {
                         ...review.mail,
                         ...v,
+                        confirmed: true,
+                        job: review.job,
                         due: utc(v.due),
                       })
                     )
@@ -282,6 +294,7 @@ export function Mailbox() {
               <div>
                 {m.data.subject || m.data.category}
                 <p>{m.data.evidence}</p>
+                <Proposal message={m} />
                 <p>
                   {m.data.confirmed ? fmt(m.data.confirmed) : "No deadline"}
                 </p>

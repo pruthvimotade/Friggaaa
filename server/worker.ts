@@ -1,79 +1,10 @@
-import { load } from "cheerio";
 import { z } from "zod";
-import { Source, Run } from "./db";
-import { ingest } from "./jobs";
+import { contactLimit } from "./recruiting";
+import { Source, Run, Search, Usage, Suggestion } from "./db";
+import { finishSnapshot, ingest } from "./jobs";
 import { hash } from "./parse";
-export const board = z.string().regex(/^[a-zA-Z0-9_-]{1,60}$/);
-export function fixture() {
-  const $ = load(
-    "<article><h2>Backend Engineer Intern</h2><address>Pune</address></article>",
-  );
-  return [
-    {
-      company: "Demo · Lake Labs",
-      title: $("h2").text(),
-      location: $("address").text(),
-      source: "HTML fixture",
-      externalId: "lake1",
-    },
-  ];
-}
-export async function collect(source: string) {
-  if (source === "fixture") return fixture();
-  if (source === "failure") throw Error("Simulated unavailable");
-  const token = board.parse(source);
-  const resp = await fetch(
-    "https://boards-api.greenhouse.io/v1/boards/" +
-      token +
-      "/jobs?content=true",
-    { redirect: "error", signal: AbortSignal.timeout(12000) },
-  );
-  if (!resp.ok)
-    throw Error(
-      [401, 403, 404].includes(resp.status)
-        ? "Blocked or missing"
-        : resp.status === 429
-          ? "Rate limited"
-          : "Unavailable",
-    );
-  let size = 0;
-  const chunks = [];
-  for await (const part of resp.body! as any) {
-    size += part.length;
-    if (size > 12000000) throw Error("Response too large");
-    chunks.push(part);
-  }
-  const data = z
-    .object({
-      jobs: z.array(
-        z.object({
-          id: z.number(),
-          title: z.string(),
-          absolute_url: z.string(),
-          company_name: z.string().nullish(),
-          location: z.object({ name: z.string() }).nullish(),
-          requisition_id: z.string().nullish(),
-          first_published: z.string().nullish(),
-          content: z.string().nullish(),
-        }),
-      ),
-    })
-    .parse(JSON.parse(Buffer.concat(chunks).toString()));
-  return data.jobs.map((j) => ({
-    company: j.company_name || token,
-    title: j.title,
-    source: "Greenhouse · " + token,
-    externalId: String(j.id),
-    req: j.requisition_id || "",
-    url: j.absolute_url,
-    apply: j.absolute_url,
-    location: j.location?.name,
-    published: j.first_published?.slice(0, 10),
-    description: load(load(j.content || "").text())
-      .text()
-      .slice(0, 12000),
-  }));
-}
+import { collect, providerOf, searchAccess, searchLimit, searchPosts, Throttled } from "./providers";
+export { board, collect, fixture } from "./providers";
 export async function enqueue(
   source: string,
   slot = crypto.randomUUID() as string,
@@ -87,81 +18,159 @@ export async function enqueue(
     { upsert: true, new: true },
   );
 }
+
+export function limitFor(provider: string) {
+  if (provider === "Hunter" || provider === "Apollo") return contactLimit(provider);
+  return provider === "Brave" ? searchLimit() : 500;
+}
+const day = () => new Date().toISOString().slice(0, 10);
+
+export async function budget(provider: string) {
+  const usage = await Usage.findOne({ key: provider });
+  const limit = limitFor(provider);
+  const used = usage?.day === day() ? usage.count : 0;
+  return { provider, limit, remaining: Math.max(0, limit - used), cooldown: usage?.cooldown };
+}
+
+// Count every attempted HTTP request, including pagination and retries.
+export async function reserve(provider: string) {
+  const today = day();
+  await Usage.updateOne({ key: provider }, {
+    $setOnInsert: { day: today, count: 0 },
+  }, { upsert: true });
+  await Usage.updateOne({ key: provider, day: { $lt: today } },
+    { $set: { day: today, count: 0 } });
+  const result = await Usage.updateOne({
+    key: provider, day: today, count: { $lt: limitFor(provider) },
+    $or: [{ cooldown: { $exists: false } }, { cooldown: { $lte: new Date() } }],
+  }, { $inc: { count: 1 } });
+  if (!result.matchedCount) throw Error("Provider paused");
+}
+
+async function schedule(start: number) {
+  for (const table of [Source, Search]) {
+    const search = table === Search;
+    if (search && searchAccess()) continue;
+    const due = await table.find({
+      ...(search ? { enabled: true } : {}),
+      hours: { $gt: 0 }, next: { $lte: new Date(start) },
+    }).sort({ priority: -1 });
+    for (const item of due) {
+      const source = search ? "search:" + item.key : item.key;
+      await enqueue(source, String(+item.next));
+      await table.updateOne({ key: item.key, next: item.next, hours: item.hours },
+        { next: new Date(start + item.hours * 3600000) });
+    }
+  }
+}
+
+const safeErrors = new Set([
+  "Simulated unavailable", "Blocked or missing", "Rate limited",
+  "Response too large", "Invalid response", "Page limit reached",
+  "Search disabled", "Provider paused", "Query too long",
+  "Missing Brave credentials", "Storage permission required", "Search budget disabled",
+]);
+
 export async function tick() {
   const start = Date.now();
-  for (const s of await Source.find({
-    hours: { $gt: 0 },
-    next: { $lte: new Date() },
-  }).sort({ priority: -1 })) {
-    await enqueue(s.key, String(+s.next));
-    s.next = new Date(start + s.hours * 3600000);
-    await s.save();
-  }
+  await schedule(start);
+  const lease = () => new Date(Date.now() + 60000);
   const r = await Run.findOneAndUpdate(
-    {
-      $or: [
-        { state: { $in: ["Queued", "Retry"] }, after: { $lte: new Date() } },
-        { state: "Running", lease: { $lte: new Date() } },
-      ],
-    },
-    { $inc: { attempt: 1 }, state: "Running", lease: new Date(start + 60000) },
+    { $or: [
+      { state: { $in: ["Queued", "Retry"] }, after: { $lte: new Date() } },
+      { state: { $in: ["Running", "Publishing"] }, lease: { $lte: new Date() } },
+    ] },
+    { $inc: { attempt: 1 }, state: "Running", lease: lease() },
     { new: true, sort: { after: 1 } },
   );
   if (!r) return;
+  const provider = providerOf(r.source);
+  const search = provider === "Brave";
+  const table = search ? Search : Source;
+  const target = { key: search ? r.source.slice(7) : r.source };
   const lock = { key: r.key, state: "Running", attempt: r.attempt };
-  let added = 0,
-    rejected = 0;
+  const owned = () => ({ ...lock, lease: { $gt: new Date() } });
+  async function renew() {
+    const result = await Run.updateOne(owned(), { lease: lease() });
+    if (!result.matchedCount) throw Error("Lease lost");
+  }
+  async function authorizedSearch() {
+    const item = await Search.findOne({ ...target, enabled: true });
+    if (!item) throw Error("Search disabled");
+    if (searchAccess()) throw Error(searchAccess());
+    return item;
+  }
+  const beforeRequest = async () => {
+    await renew();
+    if (search) await authorizedSearch();
+    await reserve(provider);
+  };
+  let added = 0, rejected = 0, fetched = 0, possible = 0;
   try {
-    const rows = await collect(r.source);
-    for (const row of rows) {
-      if (
-        !(await Run.updateOne(lock, { lease: new Date(Date.now() + 60000) }))
-          .matchedCount
-      )
-        return;
-      try {
-        if (!(await ingest(row)).duplicate) added++;
-      } catch (err) {
-        if (err instanceof z.ZodError) rejected++;
-        else throw err;
+    if (search) {
+      const item = await authorizedSearch();
+      const links = await searchPosts(item.data, beforeRequest);
+      fetched = links.length;
+      for (const url of links) {
+        await renew();
+        await authorizedSearch();
+        const saved = await Suggestion.updateOne({ key: hash(url) }, {
+          $setOnInsert: { url, search: target.key, status: "Pending" },
+          $set: { lastSeen: new Date() },
+        }, { upsert: true });
+        added += saved.upsertedCount;
+      }
+    } else {
+      const rows = await collect(r.source, beforeRequest);
+      fetched = rows.length;
+      for (const row of rows) {
+        await renew();
+        try {
+          const result = await ingest(row, { board: r.source, run: r.key });
+          if (!result.duplicate) added++;
+          if (result.possible) possible++;
+        } catch (err) {
+          if (err instanceof z.ZodError) rejected++;
+          else throw err;
+        }
       }
     }
-    await Run.updateOne(lock, {
+    // Fence even empty snapshots. Cancellation wins until publication begins.
+    const claimed = await Run.updateOne(owned(), { state: "Publishing", lease: lease() });
+    if (!claimed.matchedCount) return;
+    lock.state = "Publishing";
+    if (!rejected && !search && provider !== "Simulation")
+      await finishSnapshot(r.source, r.key);
+    const done = await Run.updateOne(owned(), {
       state: rejected ? "Partial" : "Succeeded",
-      result: {
-        fetched: rows.length,
-        added,
-        updated: rows.length - added - rejected,
-        rejected,
-      },
-      error: "",
-      duration: Date.now() - start,
+      result: { fetched, added, updated: fetched - added - rejected, rejected, possible },
+      error: "", duration: Date.now() - start,
     });
-    await Source.updateOne({ key: r.source }, { last: new Date(), error: "" });
+    if (!done.matchedCount) return;
+    await table.updateOne(target, rejected ? { error: "Incomplete scan" } :
+      { last: new Date(), checkpoint: r.key, error: "" });
   } catch (e) {
     const message = e instanceof Error ? e.message : "";
-    const error =
-      e instanceof z.ZodError || e instanceof SyntaxError
-        ? "Invalid response"
-        : [
-              "Simulated unavailable",
-              "Blocked or missing",
-              "Rate limited",
-              "Response too large",
-            ].includes(message)
-          ? message
-          : "Unavailable";
-    const retry =
-      ["Unavailable", "Rate limited"].includes(error) && r.attempt < 3;
-    await Run.updateOne(lock, {
-      state: retry ? "Retry" : "Failed",
-      error,
-      after: new Date(Date.now() + 60000 * 2 ** r.attempt),
+    const error = e instanceof z.ZodError || e instanceof SyntaxError
+      ? "Invalid response" : safeErrors.has(message) ? message : "Unavailable";
+    const delay = Math.max(60000 * 2 ** Math.min(r.attempt, 8),
+      e instanceof Throttled ? e.seconds * 1000 : 0);
+    let after = new Date(Date.now() + delay);
+    const paused = error === "Provider paused";
+    if (paused) {
+      const usage = await budget(provider);
+      after = usage.remaining && usage.cooldown
+        ? usage.cooldown : new Date(Date.parse(day()) + 86400000);
+    }
+    const retry = paused || (["Unavailable", "Rate limited"].includes(error) && r.attempt < 3);
+    const failed = await Run.updateOne(owned(), {
+      state: retry ? "Retry" : "Failed", error, after,
+      ...(paused ? { $inc: { attempt: -1 } } : {}),
       duration: Date.now() - start,
     });
-    await Source.updateOne(
-      { key: r.source },
-      { error, ...(!retry ? { hours: 0 } : {}) },
-    );
+    if (!failed.matchedCount) return;
+    if (e instanceof Throttled && await table.exists(target))
+      await Usage.updateOne({ key: provider }, { $max: { cooldown: after } });
+    await table.updateOne(target, { error, ...(!retry ? { hours: 0 } : {}) });
   }
 }

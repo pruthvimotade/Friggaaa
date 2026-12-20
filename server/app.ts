@@ -3,6 +3,9 @@ import helmet from "helmet";
 import cors from "cors";
 import { rateLimit } from "express-rate-limit";
 import mongoose from "mongoose";
+import * as gmail from "./gmail";
+import { parseResumePdf } from "./resumePdf";
+import { aiReady, analyzeFit, snapshot } from "./intelligence";
 export const app = express();
 app.use(
   helmet(),
@@ -20,7 +23,8 @@ app.use(
       !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.origin)
     )
       return res.status(403).json({ error: "Untrusted origin" });
-    if (!["GET", "HEAD"].includes(req.method) && !req.is("application/json"))
+    const pdf = req.method === "POST" && req.path === "/resumes/parse" && req.is("application/pdf");
+    if (!pdf && !["GET", "HEAD"].includes(req.method) && !req.is("application/json"))
       return res.status(415).json({ error: "JSON required" });
     next();
   },
@@ -36,11 +40,14 @@ import {
   Company,
   Contact,
   Draft,
+  GmailExport,
   Job,
   Message,
   Profile,
+  Resume,
   Run,
   Search,
+  Suggestion,
   Source,
   Task,
 } from "./db";
@@ -64,19 +71,131 @@ const id = z.string().regex(/^[a-f0-9]{64}$/);
 const now = () => new Date().toISOString();
 const route = (
   path: string,
-  fn: (body: any, key: string) => Promise<unknown>,
+  fn: (body: any, key: string, sid: string) => Promise<unknown>,
   method: "post" | "patch" | "delete" = "post",
 ) => {
   app[method]("/api/" + path, async (req, res) => {
     const k = (req.params as Record<string, string>).key;
     if (!req.body || Array.isArray(req.body) || typeof req.body !== "object")
       throw new Problem("Provide a JSON object");
-    res.json(await fn(req.body, k ? id.parse(k) : ""));
+    res.json(await fn(req.body, k ? id.parse(k) : "", gmailSession(req)));
   });
 };
+function gmailSession(req: express.Request) {
+  return req.headers.cookie?.match(/(?:^|;\s*)os_gmail=([\w-]{43})(?:;|$)/)?.[1] || "";
+}
+const gmailCookie = { httpOnly: true, sameSite: "lax" as const, path: "/api" };
+app.use("/api/gmail", (req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  if (gmail.configured() && req.headers.origin && req.headers.origin !== new URL(gmail.redirect()).origin)
+    throw new Problem("Open the configured Gmail application origin", 403);
+  next();
+});
+app.get("/api/gmail/status", (req, res) => {
+  res.json(gmail.status(gmailSession(req)));
+});
+app.post("/api/gmail/connect", (req, res) => {
+  const { compose, calendar } = z.object({ compose: z.boolean(), calendar: z.boolean().default(false) }).parse(req.body);
+  if (!gmail.configured() || req.headers.host !== new URL(gmail.redirect()).host)
+    throw new Problem("Check the Google client and callback address", 409);
+  gmail.disconnect(gmailSession(req));
+  const { sid, url } = gmail.begin(compose, calendar);
+  res.cookie("os_gmail", sid, { ...gmailCookie, maxAge: 300000 }).json({ url });
+});
+app.get("/api/gmail/callback", async (req, res) => {
+  try {
+    const sid = await gmail.exchange(gmailSession(req), z.string().parse(req.query.state),
+      z.string().max(4096).parse(req.query.code));
+    res.cookie("os_gmail", sid, { ...gmailCookie, maxAge: 3600000 }).redirect("/Inbox");
+  } catch {
+    res.redirect("/Inbox?gmail=denied");
+  }
+});
+app.post("/api/gmail/disconnect", (req, res) => {
+  gmail.disconnect(gmailSession(req));
+  res.clearCookie("os_gmail", gmailCookie).json({ disconnected: true });
+});
+route("gmail/recent", async (_, __, sid) => gmail.recent(sid));
+route("gmail/preview", async (body, _, sid) => gmail.preview(sid, z.string().parse(body.id)));
+route("gmail/drafts/:key", async (body, key, sid) => {
+  const approval = z.object({
+    confirmed: z.literal(true), updatedAt: z.iso.datetime(), email: z.email(), account: z.email(),
+  }).parse(body);
+  const session = gmail.status(sid);
+  if (!session.compose || session.email !== approval.account)
+    throw new Problem("Reconnect with Gmail draft permission", 409);
+  const d = await one(Draft, key);
+  if (d.gmailDraftId || !d.contact || d.updatedAt.toISOString() !== approval.updatedAt)
+    throw new Problem("Check the latest saved draft and recipient", 409);
+  const [c, j, application] = await Promise.all([
+    one(Contact, d.contact), one(Job, d.job), Application.findOne({ key: d.job }),
+  ]);
+  if (c.companyId !== j.companyId || c.email !== approval.email)
+    throw new Problem("Recipient changed. Review again.", 409);
+  const raw = gmail.encodeDraft(d, c, application?.outreach);
+  if (await Message.exists({ job: d.job, "data.proposal.outreach": { $in: ["Replied", "Bounced"] } }))
+    throw new Problem("Review the recorded reply or bounce before outreach", 409);
+  if (d.intent === "Follow-up" && (!application ||
+      !followable(application, [c], await Draft.find({ job: d.job, key: { $ne: key } }),
+        Number((await candidate()).followDays || 7))))
+    throw new Problem("Follow-up suppressed or not due", 409);
+  const exportKey = hash(d.job, c.email.toLowerCase(), d.intent);
+  const claim = await GmailExport.updateOne({ key: exportKey },
+    { $setOnInsert: { draft: key, state: "Pending" } }, { upsert: true });
+  if (!claim.upsertedCount) throw new Problem("Export already attempted. Check Gmail drafts.", 409);
+  // An uncertain response may mean Google already created it. Never retry silently.
+  const externalId = await gmail.createDraft(sid, raw);
+  await GmailExport.updateOne({ key: exportKey }, { state: "Created", externalId });
+  await Draft.updateOne({ key }, { gmailDraftId: externalId });
+  return { created: true };
+});
 const candidate = async () =>
   (await Profile.findOne({ key: "local" }))?.data || {};
-import { board, enqueue } from "./worker";
+app.use("/api/resumes", (_, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
+app.post("/api/resumes/parse", express.raw({ type: "application/pdf", limit: "2mb" }), (req, res) => {
+  if (!Buffer.isBuffer(req.body)) throw new Problem("Choose a PDF file", 415);
+  try {
+    res.json({ content: parseResumePdf(req.body) });
+  } catch {
+    throw new Problem("Could not extract text. Paste the resume text instead.");
+  }
+});
+app.get("/api/resumes", async (_, res) => {
+  const versions = await Resume.find({}, "key name createdAt").sort({ createdAt: -1 }).lean();
+  res.json({ versions, ai: aiReady() });
+});
+route("resumes", async body => {
+  const data = snapshot(body);
+  await Resume.updateOne({ key: data.key }, { $setOnInsert: data }, { upsert: true });
+  return { key: data.key };
+});
+route("resumes/:key/read", (_, key) => one(Resume, key));
+route("resumes/:key", async (_, key) => (await one(Resume, key)).deleteOne(), "delete");
+route("resumes/:key/fit", async (body, key) => {
+  const input = z.object({ job: id, useAI: z.boolean().default(false) }).parse(body);
+  const [resume, vacancy, profile] = await Promise.all([
+    one(Resume, key), one(Job, input.job), candidate(),
+  ]);
+  const employer = await one(Company, vacancy.companyId);
+  const roles = await Job.find({ companyId: vacancy.companyId }).distinct("key");
+  const applications = await Application.find({ key: { $in: roles } }, "stage outreach").lean();
+  return {
+    ...await analyzeFit(resume, profile, job.parse(vacancy.facts), input.useAI),
+    employer: {
+      name: employer.name, product: employer.product, domain: employer.domain,
+      evidence: employer.evidence, verified: employer.details?.verified,
+      careers: employer.careers, roles: roles.length, applications,
+    },
+  };
+});
+import { board, budget, enqueue, reserve } from "./worker";
+import { Usage } from "./db";
+import { Throttled } from "./providers";
+import { agency, companyDomain, lookup, Prospect, unavailable, workEmail } from "./recruiting";
+import { providerOf, searchAccess } from "./providers";
 route("sources", async (b) => {
   const key = board.parse(b.key),
     hours = z.coerce.number().int().min(0).max(720).parse(b.hours),
@@ -88,7 +207,7 @@ route("sources", async (b) => {
   return Source.findOneAndUpdate(
     { key },
     {
-      type: ["fixture", "failure"].includes(key) ? "Simulation" : "Greenhouse",
+      type: providerOf(key),
       hours,
       priority,
       next: new Date(Date.now() + hours * 3600000),
@@ -119,12 +238,24 @@ route("searches", async (b) => {
       days: z.coerce.number().int().min(1).max(365),
     })
     .parse(b);
+  const key = hash(data);
+  const enabled = z.boolean().default(false).parse(b.enabled);
+  const hours = z.coerce.number().int().min(0).max(720).default(0).parse(b.hours);
   return Search.findOneAndUpdate(
-    { key: hash(data) },
-    { data },
+    { key },
+    { data, enabled, hours, next: new Date(Date.now() + hours * 3600000) },
     { upsert: true, new: true },
   );
 });
+route("searches/:key/run", async (_, key) => {
+  const item = await one(Search, key);
+  const reason = searchAccess();
+  if (!item.enabled || reason) throw new Problem(reason || "Search disabled", 409);
+  return enqueue("search:" + key);
+});
+route("suggestions/:key/dismiss", async (_, key) =>
+  Suggestion.updateOne({ key, status: "Pending" }, { status: "Dismissed" }),
+);
 app.get("/api/dashboard", async (_, res) => {
   const [
     p,
@@ -138,6 +269,7 @@ app.get("/api/dashboard", async (_, res) => {
     runs,
     sources,
     searches,
+    suggestions,
   ] = await Promise.all([
     candidate(),
     ...[
@@ -151,11 +283,12 @@ app.get("/api/dashboard", async (_, res) => {
       Run,
       Source,
       Search,
+      Suggestion,
     ].map((m) =>
       m
-        .find()
+        .find(m === Suggestion ? { status: "Pending" } : {})
         .sort({ updatedAt: -1 })
-        .limit(m === Run ? 40 : 0)
+        .limit(m === Run ? 40 : m === Suggestion ? 50 : 0)
         .lean(),
     ),
   ]);
@@ -187,6 +320,10 @@ app.get("/api/dashboard", async (_, res) => {
     runs,
     sources,
     searches,
+    suggestions: searchAccess() ? [] : suggestions,
+    searchBlock: searchAccess(),
+    budgets: await Promise.all(["Greenhouse", "Lever", "Ashby", "Brave", ...agency.options].map(budget)),
+    contactProviders: agency.options.map(provider => ({ provider, reason: unavailable(provider) })),
     follow: follow.map((j: any) => j.key),
   });
 });
@@ -202,6 +339,14 @@ route("extract", async (b) =>
 );
 route("jobs", async (b) => {
   const rows = z.array(job).min(1).max(100).parse(b.rows);
+  const suggestion = b.suggestion === undefined ? null :
+    await one(Suggestion, id.parse(b.suggestion));
+  if (suggestion) {
+    if (b.confirmed !== true || suggestion.status !== "Pending" || searchAccess())
+      throw new Problem("Review and confirm the pending post first", 409);
+    if (rows.some(f => f.source !== "Hiring post" || f.url !== suggestion.url || !f.postId))
+      throw new Problem("Keep the reviewed post URL and identity");
+  }
   const results = [];
   for (const f of rows)
     results.push(
@@ -210,6 +355,8 @@ route("jobs", async (b) => {
         source: ["CSV", "Hiring post"].includes(f.source) ? f.source : "Manual",
       }),
     );
+  if (suggestion)
+    await Suggestion.updateOne({ key: suggestion.key }, { status: "Confirmed" });
   return results;
 });
 route(
@@ -281,6 +428,77 @@ route("companies", async (b) => {
   Object.assign(c, v);
   return c.save();
 });
+// Retain only the filtered preview. Never trust provider evidence posted by the browser.
+const previews = new Map<string, {
+  companyId: string; domain: string; row: Prospect; created: number;
+}>();
+const previewTTL = 10 * 60_000;
+route("companies/:key/research", async (body, key) => {
+  const input = z.object({
+    authorized: z.literal(true), provider: agency,
+    action: z.enum(["domain", "search", "verify"]),
+    contact: id.optional(), region: z.string().trim().max(80).default(""),
+  }).parse(body);
+  const { provider, action } = input;
+  if (unavailable(provider)) throw new Problem(unavailable(provider), 409);
+  if (provider === "Apollo" && action !== "search") throw new Problem("Use Hunter for this request");
+  const employer = await one(Company, key);
+  const domain = companyDomain(employer.domain || "");
+  if (action !== "domain" && !domain) throw new Problem("Save a professional company domain first");
+  const contact = action === "verify" ? await one(Contact, id.parse(input.contact)) : null;
+  if (contact && (contact.companyId !== key || blocked(contact.status) ||
+      !workEmail(contact.email || "", domain)))
+    throw new Problem("Choose an active work address on this company domain");
+  let result;
+  try {
+    result = await lookup({ ...input, company: employer.name, domain, email: contact?.email },
+      () => reserve(provider));
+  } catch (error) {
+    if (error instanceof Throttled)
+      await Usage.updateOne({ key: provider }, {
+        $max: { cooldown: new Date(Date.now() + error.seconds * 1000) },
+      });
+    if (error instanceof Throttled || (error instanceof Error && error.message === "Provider paused"))
+      throw new Problem("Provider quota or cooldown reached. Check Settings.", 429);
+    throw new Problem("Provider unavailable or response invalid. Use manual contact entry.", 502);
+  }
+  if (contact && result.verification) {
+    const verification = result.verification;
+    const updated = await Contact.updateOne({ key: contact.key, status: contact.status, companyId: key },
+      { verification, ...(verification.outcome === "Restricted" ? { status: "Do not contact" } :
+          verification.outcome === "Invalid" ? { status: "Invalid" } : {}) });
+    if (!updated.matchedCount) throw new Problem("Contact changed. Refresh first.", 409);
+    return { verification };
+  }
+  const rows = result.prospects.map(row => {
+    const token = crypto.randomUUID();
+    if (previews.size >= 250) previews.delete(previews.keys().next().value!);
+    previews.set(token, { companyId: key, domain, row, created: Date.now() });
+    setTimeout(() => previews.delete(token), previewTTL).unref();
+    return { ...row, token };
+  });
+  return { domain: result.domain, rows };
+});
+route("companies/:key/contact", async (body, key) => {
+  const { token, reason } = z.object({
+    token: z.uuid(), confirmed: z.literal(true), reason: required,
+  }).parse(body);
+  const preview = previews.get(token);
+  const employer = await one(Company, key);
+  if (!preview || preview.companyId !== key || preview.created + previewTTL <= Date.now() ||
+      preview.domain !== companyDomain(employer.domain || ""))
+    throw new Problem("Preview expired or company changed. Search again.", 409);
+  const { row } = preview;
+  const contactKey = hash(key, (row.email || row.name).toLowerCase());
+  const saved = await Contact.updateOne({ key: contactKey }, { $setOnInsert: {
+    companyId: key, name: row.name, email: row.email, status: "Unverified", reason,
+    source: row.provider, details: { designation: row.title, location: row.location },
+    provenance: { provider: row.provider, domain: preview.domain, reference: row.reference,
+      confidence: row.confidence, retrievedAt: new Date(preview.created), confirmedAt: new Date() },
+  } }, { upsert: true });
+  previews.delete(token);
+  return { key: contactKey, duplicate: !saved.upsertedCount };
+});
 route("contacts", async (b) => {
   const v = z
     .object({
@@ -306,7 +524,17 @@ route("contacts", async (b) => {
   const key = hash(v.companyId, (v.email || v.name).toLowerCase());
   if (b.key && id.parse(b.key) !== key)
     throw new Problem("Add a separate record for a new recipient");
-  return Contact.findOneAndUpdate({ key }, v, { upsert: true, new: true });
+  if (!b.key) {
+    const result = await Contact.updateOne({ key }, { $setOnInsert: v }, { upsert: true });
+    if (!result.upsertedCount) return { key, duplicate: true };
+    return one(Contact, key);
+  }
+  const saved = await Contact.findOneAndUpdate(
+    { key, ...(!blocked(v.status) ? { status: { $nin: statuses.filter(blocked) } } : {}) },
+    v, { new: true },
+  );
+  if (!saved) throw new Problem("Contact unavailable or suppressed", 409);
+  return saved;
 });
 for (const [path, model] of [
   ["contacts", Contact],
@@ -456,6 +684,8 @@ route(
 );
 const stamp = z.iso.datetime({ offset: true });
 const mail = z.object({
+  gmailId: id.optional(),
+  thread: id.optional(),
   body: z.string().trim().min(1).max(16000),
   sender: text,
   subject: text,
@@ -472,20 +702,29 @@ const mail = z.object({
       }
     }),
 });
-route("analyze", async (b) => {
-  const m = mail.parse(b),
-    input = m.subject + "\n" + m.body;
-  const matches = (
-    await Job.find({ key: { $in: await Application.distinct("key") } })
-  ).filter(
-    (j) =>
-      norm(input).includes(norm(j.company)) ||
-      (j.facts.req && input.includes(j.facts.req)),
-  );
-  return {
-    ...analyze(input, m.received, m.zone),
-    job: matches.length === 1 ? matches[0].key : "",
-  };
+async function interpret(m: z.infer<typeof mail>, selected?: string) {
+  const input = m.subject + "\n" + m.body;
+  const address = (m.sender.match(/<([^<>]+)>/)?.[1] || m.sender).trim().toLowerCase();
+  const senders = z.email().safeParse(address).success
+    ? await Contact.find({ email: address }).collation({ locale: "en", strength: 2 }) : [];
+  const jobs = await Job.find({ key: { $in: await Application.distinct("key") } });
+  const prior = m.thread ? await Message.distinct("job", { "data.thread": m.thread }) : [];
+  const threadJobs = jobs.filter(j => prior.includes(j.key));
+  const named = jobs.filter(j => norm(input).includes(norm(j.company)) ||
+      (j.facts.req && input.includes(j.facts.req)));
+  const known = jobs.filter(j => senders.some(c => c.companyId === j.companyId));
+  const matches = threadJobs.length ? threadJobs : named.length ? named : known;
+  const job = selected ?? (matches.length === 1 ? matches[0].key : "");
+  const fromContact = known.some(j => j.key === job);
+  const result = analyze(input, m.received, m.zone);
+  const proposal = gmail.suggestion(result.category, m.subject, fromContact);
+  if (proposal.outreach === "Replied" && result.category === "Unrelated") result.category = "Update";
+  return { ...result, job, proposal };
+}
+route("analyze", async (b, _, sid) => {
+  const m = mail.parse(b);
+  gmail.checkReview(sid, m);
+  return interpret(m);
 });
 const task = z.object({
   job: id.or(z.literal("")).default(""),
@@ -497,17 +736,18 @@ const task = z.object({
   notes: text,
   done: z.boolean().default(false),
 });
-route("messages", async (b) => {
-  const m = mail.parse(b),
-    v =
-      b.eventOnly === true
-        ? task.parse({ job: b.job, title: "Event", due: m.received })
-        : task.parse(b),
-    e = analyze(m.subject + "\n" + m.body, m.received, m.zone);
+route("messages", async (b, _, sid) => {
+  const m = mail.parse(b);
+  gmail.checkReview(sid, m);
+  if (m.gmailId && b.confirmed !== true) throw new Problem("Confirm this message first", 409);
+  const v = b.eventOnly === true
+    ? task.parse({ job: b.job, title: "Event", due: m.received })
+    : task.parse(b);
+  const e = await interpret(m, v.job);
   if (e.category === "Unrelated")
     throw new Problem("No recruitment event identified");
   if (v.job) await one(Application, v.job);
-  const key = hash(m.sender, m.subject, m.body, e.received);
+  const key = m.gmailId || hash(m.sender, m.subject, m.body, e.received);
   const result = await Message.updateOne(
     { key },
     {
@@ -515,6 +755,8 @@ route("messages", async (b) => {
         job: v.job,
         data: {
           ...e,
+          thread: m.thread,
+          provider: m.gmailId ? "Gmail" : "Paste",
           sender: m.sender,
           subject: m.subject,
           confirmed: b.eventOnly === true ? null : v.due,
@@ -541,6 +783,13 @@ route("messages", async (b) => {
     { upsert: true },
   );
   return { duplicate: !result.upsertedCount };
+});
+route("gmail/calendar/:key", async (body, key, sid) => {
+  const input = z.object({ confirmed: z.literal(true), account: z.email(), updatedAt: stamp }).parse(body);
+  const t = await one(Task, key);
+  if (t.done || t.review || t.updatedAt.toISOString() !== input.updatedAt)
+    throw new Problem("Review the current open deadline first", 409);
+  return gmail.calendarEvent(sid, input.account, t, Number((await candidate()).remindHours || 24));
 });
 route("tasks", async (b) => {
   const v = task.parse(b);

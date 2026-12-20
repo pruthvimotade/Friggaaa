@@ -18,6 +18,12 @@ const model = (
   return mongoose.model<any>(name, schema);
 };
 export const Profile = model("Profile", { data: Object });
+export const Resume = model("Resume", {
+  name: String,
+  content: String,
+  projects: [Object],
+  reviewed: Boolean,
+}, [{ createdAt: -1 }]);
 export const Company = model("Company", {
   name: String,
   domain: String,
@@ -35,6 +41,10 @@ export const Job = model(
     company: String,
     title: String,
     lastSeen: Date,
+    firstSeen: Date,
+    expiredAt: Date,
+    observations: Object,
+    boards: [String],
     refs: [Object],
     facts: Object,
     change: String,
@@ -42,7 +52,7 @@ export const Job = model(
     favorite: Boolean,
     override: String,
   },
-  [{ "refs.url": 1 }, { companyId: 1, "facts.req": 1 }, { createdAt: -1 }],
+  [{ boards: 1 }, { "refs.url": 1 }, { companyId: 1, "facts.req": 1 }, { createdAt: -1 }],
 );
 export const Post = model("Post", { data: Object, status: String });
 export const Source = model("Source", {
@@ -52,8 +62,18 @@ export const Source = model("Source", {
   next: Date,
   last: Date,
   error: String,
+  checkpoint: String,
+}, [{ next: 1 }]);
+export const Search = model("Search", {
+  data: Object, enabled: Boolean, hours: Number, next: Date, last: Date,
+  error: String, checkpoint: String,
+}, [{ enabled: 1, next: 1 }]);
+export const Suggestion = model("Suggestion", {
+  search: String, url: String, status: String, lastSeen: Date,
+}, [{ status: 1, lastSeen: -1 }]);
+export const Usage = model("Usage", {
+  count: Number, cooldown: Date, day: String,
 });
-export const Search = model("Search", { data: Object });
 export const Run = model(
   "Workflow",
   {
@@ -66,9 +86,11 @@ export const Run = model(
     result: Object,
     duration: Number,
   },
-  [{ state: 1, after: 1 }],
+  [{ state: 1, after: 1 }, { state: 1, lease: 1 }, { source: 1, updatedAt: -1 }],
 );
 export const Contact = model("Contact", {
+  provenance: Object,
+  verification: Object,
   companyId: String,
   name: String,
   email: String,
@@ -91,6 +113,7 @@ export const Application = model(
   [{ stage: 1 }],
 );
 export const Draft = model("Draft", {
+  gmailDraftId: String,
   job: String,
   contact: String,
   intent: String,
@@ -99,6 +122,9 @@ export const Draft = model("Draft", {
   body: String,
   status: String,
   history: [Object],
+});
+export const GmailExport = model("GmailExport", {
+  draft: String, state: String, externalId: String,
 });
 export const Message = model("Inbox", { job: String, data: Object });
 export const Task = model(
@@ -122,15 +148,19 @@ export const Task = model(
 );
 export const tables = {
   Profile,
+  Resume,
   Company,
   Job,
   Post,
   Source,
   Search,
+  Suggestion,
+  Usage,
   Run,
   Contact,
   Application,
   Draft,
+  GmailExport,
   Message,
   Task,
 };

@@ -1,5 +1,5 @@
 import { Job, Company, Contact, Post } from "./db";
-import { job, norm, Candidate, match, blocked } from "../shared/domain";
+import { job, norm, Candidate, JobInput, corroborates, match, blocked } from "../shared/domain";
 import { hash } from "./parse";
 export class Problem extends Error {
   constructor(
@@ -30,14 +30,55 @@ function clean(s: string) {
   u.searchParams.sort();
   return u.href.replace(/\/$/, "");
 }
-export async function ingest(input: unknown) {
+type CandidateJob = {
+  key: string;
+  title: string;
+  facts: JobInput;
+  refs: Pick<JobInput, "source" | "externalId" | "url" | "apply" | "postId">[];
+};
+
+export function identify<T extends CandidateJob>(companyId: string, f: JobInput, candidates: T[]) {
+  const source = f.source || "Manual", role = norm(f.title);
+  const url = clean(f.url), apply = clean(f.apply);
+  const exact = f.externalId && candidates.find(j =>
+    (!f.req || !j.facts.req || f.req === j.facts.req) &&
+    j.refs.some((r) => r.source === source && r.externalId === f.externalId));
+  const identity = f.externalId
+    ? [source, f.externalId, f.req]
+    : f.req
+      ? ["req", f.req, role, norm(f.location), norm(f.type)]
+      : [role, apply || url || f.postId || hash(f), norm(f.location), norm(f.type)];
+  const key = hash(companyId, ...identity);
+  const matches = candidates.filter(j => {
+    if (f.req && j.facts.req && f.req !== j.facts.req) return false;
+    if (j.key === key) return true;
+    if (role !== norm(j.title)) return false;
+    if (f.type && j.facts.type && norm(f.type) !== norm(j.facts.type)) return false;
+    if (!f.externalId && !f.req && j.key === hash(companyId, role, apply || url || f.postId || hash(f)) &&
+        norm(f.location) === norm(j.facts.location)) return true;
+    if (f.location && j.facts.location && norm(f.location) !== norm(j.facts.location))
+      return false;
+    if (f.externalId && j.refs.some((r) =>
+      r.source === source && r.externalId && r.externalId !== f.externalId)) return false;
+    return (f.req && j.facts.req === f.req && corroborates(f, j.facts)) ||
+      j.refs.some((r) => (url && url === r.url) ||
+        (apply && apply === r.apply) || (f.postId && f.postId === r.postId));
+  });
+  const existing = exact || matches.find(j => j.key === key) ||
+    (matches.length === 1 ? matches[0] : undefined);
+  const similar = !existing && candidates.find(j =>
+    (f.req && j.facts.req === f.req) || corroborates(f, j.facts) ||
+    (f.externalId && j.refs.some(r => r.source === source && r.externalId === f.externalId)));
+  return { key, existing: existing || undefined, similar: similar || undefined };
+}
+
+export async function ingest(input: unknown, scan?: { board: string; run: string }) {
   const f = job.parse(input),
     c = await company(f.company);
   const source = f.source || "Manual",
     url = clean(f.url),
     apply = clean(f.apply);
-  const role = norm(f.title),
-    ref = {
+  const ref = {
       source,
       url,
       apply,
@@ -46,39 +87,11 @@ export async function ingest(input: unknown) {
       req: f.req,
       published: f.published,
     };
-  const identity = f.externalId
-    ? [source, f.externalId, f.req]
-    : f.req
-      ? ["req", f.req]
-      : [role, apply || url || f.postId || hash(f)];
-  const key = hash(c.key, ...identity);
   const candidates = await Job.find({ companyId: c.key });
-  const existing =
-    candidates.find((j) => j.key === key) ||
-    candidates.find((j) => {
-      if (f.req && j.facts.req && f.req !== j.facts.req) return false;
-      return j.refs.some((r: typeof ref) => {
-        if (f.externalId && r.externalId && source === r.source)
-          return f.externalId === r.externalId;
-        if (f.req && f.req === j.facts.req) return true;
-        return (
-          role === norm(j.title) &&
-          ((url && url === r.url) ||
-            (apply && apply === r.apply) ||
-            (f.postId && f.postId === r.postId))
-        );
-      });
-    });
-  const similar =
-    !existing &&
-    candidates.find(
-      (j) =>
-        norm(j.title) === role &&
-        norm(j.facts.location) === norm(f.location) &&
-        !f.req,
-    );
+  const { existing, similar, key } = identify(c.key, f, candidates);
   const update: Record<string, unknown> = {
     lastSeen: new Date(),
+    firstSeen: existing?.firstSeen || existing?.createdAt || new Date(),
     companyId: c.key,
     company: c.name,
     title: f.title,
@@ -99,9 +112,21 @@ export async function ingest(input: unknown) {
       ),
     };
   } else if (similar) update.change = "Possible duplicate " + similar.key;
+  if (scan) {
+    const token = hash(scan.board);
+    update["observations." + token] = {
+      board: scan.board, run: scan.run, misses: 0, published: f.published,
+      firstSeen: existing?.observations?.[token]?.firstSeen || new Date(),
+      lastSeen: new Date(),
+    };
+  }
   const saved = await Job.findOneAndUpdate(
     { key: existing?.key || key },
-    { $set: update, $addToSet: { refs: ref } },
+    {
+      $set: update,
+      $unset: { expiredAt: 1 },
+      $addToSet: { refs: ref, ...(scan ? { boards: scan.board } : {}) },
+    },
     { upsert: true, new: true },
   );
   if (f.postId)
@@ -127,6 +152,28 @@ export async function ingest(input: unknown) {
     );
   return { key: saved.key, duplicate: !!existing, possible: !!similar };
 }
+// Apply each complete snapshot at most once, even after a lease replay.
+// Only board observations can age out. Search omissions never enter this path.
+export async function finishSnapshot(board: string, run: string) {
+  const path = "observations." + hash(board);
+  await Job.updateMany(
+    { boards: board, [path + ".run"]: { $ne: run } },
+    { $inc: { [path + ".misses"]: 1 }, $set: { [path + ".run"]: run } },
+  );
+  await Job.updateMany({
+    boards: board, expiredAt: { $exists: false },
+    [path + ".misses"]: { $gte: 2 },
+    $expr: {
+      $allElementsTrue: [{
+        $map: {
+          input: { $objectToArray: { $ifNull: ["$observations", {}] } },
+          as: "entry", in: { $gte: ["$$entry.v.misses", 2] },
+        },
+      }],
+    },
+  }, { $set: { expiredAt: new Date() } });
+}
+
 export function generate(p: Candidate, j: any, c: any, intent: string) {
   const asks: Record<string, string> = {
     "Referral request": "Would you be comfortable referring me for this role?",

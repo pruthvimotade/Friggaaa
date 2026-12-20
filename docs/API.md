@@ -1,11 +1,47 @@
 # Local REST contract
 
-Base `http://127.0.0.1:4100/api`. Use JSON including `{}` for DELETE. Success returns 200 and a document, list or operation result. Keys are 64 lowercase hexadecimal characters except source tokens and the singleton profile. The application uses a snapshot instead of separate collection reads. No bearer tokens or credential-based providers are used.
+## Reviewed Gmail workflows
+
+Use JSON for POST operations. All paths are under /api. The browser supplies an HttpOnly session cookie.
+
+| Route | Behavior |
+|---|---|
+| GET /gmail/status | Configuration, connected account, expiration and draft capability |
+| POST /gmail/connect | Boolean compose chooses requested access. Returns Google authorization URL |
+| GET /gmail/callback | Checks one-time state, exchanges code with PKCE and redirects to Inbox |
+| POST /gmail/disconnect | Ends the local connection |
+| POST /gmail/recent | Lists up to five recruitment message headers |
+| POST /gmail/preview | Accepts a listed id. Returns selected text and hashed message and thread IDs |
+| POST /analyze and /messages | Preview fields and zone. Gmail persistence requires confirmed true and a matching session preview. Application suggestions require a separate manual update |
+| POST /gmail/drafts/:key | Requires confirmed true, approved updatedAt, email and account. Reserves the export before creating an unsent draft |
+
+## Stage 3 · Company research
+
+- POST `/api/companies/:key/research` with `authorized: true`, provider Hunter or Apollo and action search. An optional region filters disclosed locations. Hunter also accepts domain using the saved company name, or verify with a contact key in contact. Verification stores the outcome on that contact.
+- POST `/api/companies/:key/contact` with the selected preview token, `confirmed: true` and a relevance reason. The server checks company and domain, then inserts only if the contact is new.
+- Dashboard contactProviders reports configuration issues. Budgets show remaining requests and cooldowns. Expect 400 for invalid consent or address, 409 for disconnected providers or stale previews, 429 for limits and 502 for unavailable or malformed upstream responses.
+
+## Resume analysis
+
+All routes below use the local /api prefix. Responses request no caching.
+
+| Method and path | Input and result |
+|---|---|
+| POST /resumes/parse | Raw application/pdf up to 2 MiB, returns text preview without persistence |
+| POST /resumes | JSON name, content (1–40,000 characters), optional projects array of up to 12 GitHub url and evidence pairs, reviewed true. Returns stable key |
+| GET /resumes | Version metadata and AI configuration flag |
+| POST /resumes/:key/read | Empty object returns the selected version |
+| DELETE /resumes/:key | Empty object removes only that snapshot |
+| POST /resumes/:key/fit | Job key in job and optional boolean useAI. Returns profile rules, similarity, gaps, project matches, recommendations and employer preparation notes |
+
+## Workspace endpoints
+
+Base `http://127.0.0.1:4100/api`. Use JSON including `{}` for DELETE. Success returns 200 and a document, list or operation result. Keys are 64 lowercase hexadecimal characters except source tokens and the singleton profile. The application uses a snapshot instead of separate collection reads. The local API has no login. Optional provider credentials remain server-side.
 
 | Method and path | Payload and result |
 |---|---|
 | GET /health | `{"ready":true}` or 503 |
-| GET /dashboard | profile, jobs with score and application, companies, contacts, apps, drafts, messages, tasks, last 40 runs, sources, searches and follow-up keys |
+| GET /dashboard | profile, jobs with score and application, companies, contacts, apps, drafts, messages, tasks, last 40 runs, sources, searches, follow-up keys, budgets, searchBlock and up to 50 pending suggestions |
 | POST /profile | Full replacement with name and optional string fields from shared/domain.ts. Include timezone, e.g. Asia/Kolkata |
 | POST /extract | `{"body":"Company: Demo\nHiring Analyst"}` → kind and editable rows. No writes |
 | POST /jobs | `{"rows":[{"company":"Demo","title":"Analyst","skills":"SQL","cutoff":"8.5"}]}` → array of key, duplicate and possible flags |
@@ -19,10 +55,18 @@ Base `http://127.0.0.1:4100/api`. Use JSON including `{}` for DELETE. Success re
 | POST /messages | Same mail plus task fields below or eventOnly true. The job must be tracked if supplied |
 | POST /tasks | title, due timestamp, optional job, priority, notes, dependencies, checklist, done. Include key to update |
 | DELETE /tasks/:key, /contacts/:key, /messages/:key, /drafts/:key | Deletes only that record |
-| POST /searches | intent, candidate, role, location, exclude, days from 1 to 365 |
-| POST /sources | `{"key":"greenhouse","hours":0,"priority":1}`. Hours 0–720 and priority 0–10 |
+| POST /searches | intent, candidate, role, location, exclude, days from 1 to 365, enabled boolean (default false) and hours 0–720 (default 0). Resubmit the same criteria to update its schedule |
+| POST /searches/:key/run | Empty JSON object. Enqueues an enabled, authorized query. Returns 409 for disabled or unavailable access |
+| POST /suggestions/:key/dismiss | Empty JSON object. Removes the link from pending review |
+| POST /sources | `{"key":"greenhouse","hours":0,"priority":1}`. Greenhouse token, lever:token, ashby:token or simulation. Hours 0–720 and priority 0–10 |
 | POST /scan | `{"key":"fixture"}` enqueues a configured source |
 | PATCH /runs/:key | `{}` cancels pending, retrying or running work |
+
+## Discovery review
+
+Use POST /extract for a preview. To import a pending suggestion, include its key as `suggestion` and `confirmed: true` alongside rows in POST /jobs. Each row must retain the pending URL, Hiring post source and postId. Missing confirmation returns 409. Mismatched provenance returns 400. Regular manual imports retain their existing contract.
+
+Budgets expose provider, limit, remaining and optional cooldown. Scheduled and manual runs share reservations. A search run uses `search:<key>` as its source. The Publishing state closes the cancellation window. A partial run reports rejected rows without advancing last success.
 
 ## Exercise the parser without saving data
 

@@ -1,7 +1,11 @@
-import { mkdirSync } from "node:fs";
-mkdirSync(".data", { recursive: true });
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { join } from "node:path";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
+mkdirSync(".data", { recursive: true });
+const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+const screenshots = mkdtempSync(join(".data", `screenshots-${timestamp}-`));
+console.log("QA screenshots", screenshots);
 const browser = await chromium.launch({ channel: "chrome" });
 try {
   const p = await browser.newPage();
@@ -27,7 +31,7 @@ try {
     await p.goto(base);
     await p.waitForSelector("h1");
     await p.waitForTimeout(450);
-    await p.screenshot({ path: ".data/home" + width + ".png" });
+    await p.screenshot({ path: join(screenshots, `home${width}.png`) });
     if (width < 1000) await click("Toggle navigation");
     for (const name of [
       "Discover",
@@ -134,6 +138,33 @@ try {
   await p.unroute("**/api/dashboard");
   await click("Retry");
   await p.waitForSelector("[name=name]");
+  await p.locator("aside a").filter({ hasText: "Discover" }).click();
+  await fill("role", "QA developer");
+  await p.getByRole("button", { name: "Save search", exact: true }).press("Enter");
+  await p.getByText(/Manual · .*QA developer/).waitFor();
+  assert(await p.getByRole("button", { name: "Run search" }).first().isDisabled());
+  await p.setViewportSize({ width: 390, height: 900 });
+  assert(await p.evaluate(() => document.body.scrollWidth <= innerWidth));
+  await p.setViewportSize({ width: 1280, height: 900 });
+  await p.locator("aside a").filter({ hasText: "Settings" }).click();
+  await p.getByText("Daily request budgets").waitFor();
+  const scan = async (source, state) => {
+    const runs = p.getByText(new RegExp(source + " · " + state + " · Attempt"));
+    const previous = await runs.count();
+    const row = p.locator(".discovery").filter({ hasText: source + " · Simulation" });
+    await row.getByRole("button", { name: "Scan", exact: true }).press("Enter");
+    await runs.nth(previous).waitFor({ timeout: 20000 });
+  };
+  await scan("failure", "Failed");
+  await scan("fixture", "Succeeded");
+  await scan("fixture", "Succeeded");
+  const response = await p.request.get(base + "api/dashboard");
+  assert(response.ok());
+  const dashboard = await response.json();
+  assert.equal(dashboard.jobs.filter(j => j.facts.source === "HTML fixture").length, 1);
+  assert.equal(dashboard.runs.find(r => r.source === "fixture").result.added, 0);
+  assert.equal(dashboard.suggestions.length, 0);
+  console.log("Passed discovery fallback, failure and replay");
   assert.deepEqual(errors, []);
   console.log("Journey passed");
 } catch (e) {

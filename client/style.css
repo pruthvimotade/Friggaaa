@@ -763,3 +763,35 @@ dialog > .stack {
   padding: 0;
   white-space: nowrap;
 }
+.discovery {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  margin-block: 1rem;
+  padding-block: .75rem;
+  border-top: 1px solid currentColor;
+}
+.discovery summary {
+  cursor: pointer;
+  padding-block: .6rem;
+}
+.discovery button {
+  margin-top: .5rem;
+}
+.discovery :focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+.resume-studio {
+  margin-top: 2rem;
+  overflow-wrap: anywhere;
+}
+.resume-studio fieldset {
+  border: 0;
+  min-width: 0;
+  padding: 0;
+}
+.resume-studio :is(input:not([type=checkbox]), textarea, select) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}

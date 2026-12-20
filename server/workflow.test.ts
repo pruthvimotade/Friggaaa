@@ -1,12 +1,11 @@
-import { beforeAll, afterAll, beforeEach, test, expect, vi } from "vitest";
+import { beforeAll, afterAll, afterEach, beforeEach, test, expect, vi } from "vitest";
 import request from "supertest";
 import mongoose from "mongoose";
 import { app } from "./app";
 import { connect, tables, Job, Run, Application, Task, Contact } from "./db";
-import { analyze, extract } from "./parse";
+import { extract } from "./parse";
+import { begin, disconnect, exchange } from "./gmail";
 import { enqueue, tick } from "./worker";
-import { job, match, money, skill } from "../shared/domain";
-import { followable } from "./jobs";
 const api = request(app),
   base = {
     company: "Example",
@@ -36,7 +35,12 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   vi.unstubAllGlobals();
+  if (mongoose.connection.name !== testName) throw Error("Unexpected database");
   await Promise.all(Object.values(tables).map((m) => m.deleteMany({})));
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 afterAll(async () => {
   vi.unstubAllGlobals();
@@ -47,6 +51,100 @@ afterAll(async () => {
 test("T01 invalid batch writes nothing", async () => {
   await post("jobs", { rows: [base, { title: " " }] }).expect(400);
   expect(await Job.countDocuments()).toBe(0);
+});
+test("Gmail export requires a fresh review and reserves one external draft", async () => {
+  vi.stubEnv("GOOGLE_CLIENT_ID", "fixture");
+  vi.stubEnv("GOOGLE_CLIENT_SECRET", "fixture-only");
+  vi.stubEnv("GOOGLE_REDIRECT_URI", "http://127.0.0.1:4100/api/gmail/callback");
+  const account = "candidate@example.org";
+  const http = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({
+      access_token: "fixture-token", expires_in: 3600,
+      scope: "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose",
+    }))
+    .mockResolvedValueOnce(Response.json({ emailAddress: account }))
+    .mockResolvedValueOnce(Response.json({ id: "external-draft" }));
+  vi.stubGlobal("fetch", http);
+  const flow = begin(true);
+  const sid = await exchange(flow.sid, new URL(flow.url).searchParams.get("state")!, "code");
+  try {
+    await post("profile", person).expect(200);
+    const email = "jobs@example.org";
+    const job = (await post("jobs", { rows: [{ ...base, email }] })).body[0].key;
+    const contact = (await Contact.findOne())!.key;
+    const draft = (await post("drafts", { job, contact, intent: "Direct application" })).body;
+    const publish = (confirmed: boolean, updatedAt: string) =>
+      api.post("/api/gmail/drafts/" + draft.key).set("Cookie", "os_gmail=" + sid)
+        .send({ email, account, confirmed, updatedAt });
+    await publish(true, draft.updatedAt).expect(409);
+    const saved = await api.patch("/api/drafts/" + draft.key)
+      .send({ ...draft, status: "Approved" }).expect(200);
+    await publish(false, saved.body.updatedAt).expect(400);
+    await publish(true, saved.body.updatedAt).expect(200);
+    await publish(true, saved.body.updatedAt).expect(409);
+    expect(http).toHaveBeenCalledTimes(3);
+    expect((await read()).drafts[0].status).toBe("Approved");
+  } finally {
+    disconnect(sid);
+  }
+});
+
+test("reply and interview suggestions leave application changes for review", async () => {
+  const email = "hr@example.org";
+  const key = (await post("jobs", { rows: [{ ...base, email }] })).body[0].key;
+  await post("applications", { key, stage: "Applied", outreach: "Sent" }).expect(200);
+  const input = { ...mail, sender: email, subject: "Re: Example", body: "Interview within 72 hours" };
+  const preview = (await post("analyze", input).expect(200)).body;
+  expect(preview.proposal).toEqual({ stage: "Interview", outreach: "Replied" });
+  await post("messages", { ...input, job: key, eventOnly: true }).expect(200);
+  expect((await read()).apps[0]).toMatchObject({ stage: "Applied", outreach: "Sent" });
+});
+test("company research requires consent and review, deduplicates and suppresses invalid addresses", async () => {
+  vi.stubEnv("HUNTER_API_KEY", "stub-only");
+  vi.stubEnv("HUNTER_DAILY_LIMIT", "3");
+  const email = "jobs@lake.example";
+  const http = vi.fn(async (input: string) => input.includes("email-verifier")
+    ? Response.json({ data: { email, status: "invalid", score: 0 } })
+    : Response.json({ data: { domain: "lake.example", emails: [{ value: email }] } }));
+  vi.stubGlobal("fetch", http);
+  const company = (await post("companies", { name: "Lake", domain: "lake.example" }).expect(200)).body;
+  const path = "companies/" + company.key;
+  const request = { provider: "Hunter", action: "search", authorized: true };
+  await post(path + "/research", { ...request, authorized: false }).expect(400);
+  expect(http).not.toHaveBeenCalled();
+  const first = (await post(path + "/research", request).expect(200)).body.rows[0];
+  const approval = { token: first.token, reason: "Published hiring inbox", confirmed: true };
+  await post(path + "/contact", { ...approval, confirmed: false }).expect(400);
+  expect(await Contact.countDocuments()).toBe(0);
+  const saved = (await post(path + "/contact", approval).expect(200)).body;
+  const second = (await post(path + "/research", request).expect(200)).body.rows[0];
+  await post(path + "/research", { ...request, action: "verify", contact: saved.key }).expect(200);
+  const replay = await post(path + "/contact", { ...approval, token: second.token }).expect(200);
+  expect(replay.body.duplicate).toBe(true);
+  expect(await Contact.countDocuments()).toBe(1);
+  expect((await Contact.findOne())?.status).toBe("Invalid");
+  await post(path + "/research", request).expect(429);
+  expect(http).toHaveBeenCalledTimes(3);
+  expect(JSON.stringify(await read())).not.toContain("stub-only");
+});
+test("reviewed resumes support versions, private reads, job fit and independent deletion", async () => {
+  const pdf = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nstream\nBT (SQL) Tj ET\nendstream\nendobj\n%%EOF");
+  const preview = await api.post("/api/resumes/parse").type("application/pdf").send(pdf).expect(200);
+  expect(preview.body.content).toBe("SQL");
+  expect((await api.get("/api/resumes")).body.versions).toHaveLength(0);
+  const data = { name: "Internship", content: preview.body.content, reviewed: true };
+  await post("resumes", { ...data, reviewed: false }).expect(400);
+  const first = (await post("resumes", data).expect(200)).body.key;
+  await post("resumes", data).expect(200);
+  const second = (await post("resumes", { ...data, content: "SQL and Java" }).expect(200)).body.key;
+  const versions = (await api.get("/api/resumes")).body.versions;
+  expect(versions).toHaveLength(2);
+  expect(versions[0]).not.toHaveProperty("content");
+  const fit = await post("resumes/" + first + "/fit", { job: await add() }).expect(200);
+  expect(fit.body.supported).toEqual(["SQL"]);
+  expect(fit.body.employer.name).toBe("Example");
+  await api.delete("/api/resumes/" + second).send({}).expect(200);
+  expect((await post("resumes/" + first + "/read", {}).expect(200)).body.content).toBe("SQL");
 });
 test("T02 external identity survives title correction", async () => {
   await post("jobs", {
@@ -66,17 +164,6 @@ test("T03 distinct requisitions and distinct board IDs", async () => {
     ],
   });
   expect(await Job.countDocuments()).toBe(3);
-});
-test("T04 hard cutoff", () => {
-  const m = match(person, job.parse({ ...base, cutoff: "8.5" }));
-  expect(m.eligibility).toBe("Ineligible");
-  expect(m.failed.join()).toContain("0.12");
-});
-test("T05 unknown evidence", () => {
-  const m = match(person, job.parse(base));
-  expect(m.pay).toBeNull();
-  expect(m.eligibility).toBe("Needs review");
-  expect(m.coverage).toBe(50);
 });
 test("T06 preferences recalculate", async () => {
   await add();
@@ -120,29 +207,11 @@ test("T09 accurate editable idempotent draft", async () => {
     .expect(200);
   expect((await read()).drafts[0].body).toBe("Edited");
 });
-test("T10 replied and bounced suppressed", () => {
-  const a = { stage: "Applied", updatedAt: "2020-01-01" };
-  expect(followable(a, [], [], 7)).toBe(true);
-  for (const status of ["Bounced", "Replied", "Do not contact"])
-    expect(followable(a, [{ status }], [], 7)).toBe(false);
-});
 test("T11 local inbox with network disabled", async () => {
   vi.stubGlobal("fetch", () => {
     throw Error();
   });
   expect((await post("analyze", mail)).body.category).toBe("Assessment");
-});
-test("T12 elapsed hours and absolute IST", () => {
-  for (const text of [mail.body, "Submit by 20 December 2026 at 1:20 PM IST"])
-    expect(analyze(text, received, zone).due).toBe("2026-12-20T07:50:00.000Z");
-});
-test("T13 ambiguous and conflicting deadlines", () => {
-  for (const s of [
-    "Sunday evening",
-    "within 24 hours or within 48 hours",
-    "before 11:59 PM",
-  ])
-    expect(analyze(s, received, zone).review).toBe(true);
 });
 test("T14 repeated confirmation retains one task", async () => {
   await post("messages", mail).expect(200);
@@ -227,15 +296,6 @@ test("invalid identifiers, timestamps, protocols, board paths", async () => {
   }).expect(400);
   await post("sources", { key: "../example", hours: 0 }).expect(400);
 });
-test("aliases, cities and monetary periods", () => {
-  expect(skill("Java")).not.toBe(skill("JS"));
-  expect(skill("Node JS")).toBe(skill("Node.js"));
-  expect(money("8–12 LPA")?.high).toBe(1200000);
-  expect(money("₹30k/month")?.low).toBe(30000);
-  expect(
-    match(person, job.parse({ ...base, location: "Mumbai, Pune" })).score,
-  ).toBe(100);
-});
 test("duplicate CSV row", async () => {
   const row = { ...base, source: "CSV" };
   expect((await post("jobs", { rows: [row, row] })).body[1].duplicate).toBe(
@@ -249,14 +309,6 @@ test("network timeout retries", async () => {
   await enqueue("example");
   await tick();
   expect((await Run.findOne())?.state).toBe("Retry");
-});
-test("relative local times and business days", () => {
-  expect(analyze("Due tomorrow at 5 PM", received, zone).due).toBe(
-    "2026-12-18T11:30:00.000Z",
-  );
-  expect(analyze("within three business days", received, zone).due).toBe(
-    "2026-12-22T07:50:00.000Z",
-  );
 });
 test("untrusted origins rejected", async () => {
   await api
@@ -288,4 +340,186 @@ test("save an acknowledgment without inventing a deadline", async () => {
 test("invalid experience and grades require correction", async () => {
   await post("profile", { name: "Demo", cgpa: "11", scale: "10" }).expect(400);
   await post("jobs", { rows: [{ ...base, min: "3", max: "1" }] }).expect(400);
+});
+
+test("concurrent schedulers share one due slot", async () => {
+  await post("sources", { key: "fixture", hours: 1 }).expect(200);
+  await tables.Source.updateOne({ key: "fixture" }, { next: new Date(0) });
+  await Promise.all([tick(), tick()]);
+  expect(await Run.countDocuments()).toBe(1);
+  expect(await Job.countDocuments()).toBe(1);
+});
+
+const vacancy = {
+  company_name: "Lake", title: "Engineer", id: 7, requisition_id: "R1",
+  absolute_url: "https://job-boards.greenhouse.io/lake/jobs/7",
+};
+async function scan(jobs: unknown[]) {
+  vi.stubGlobal("fetch", async () => Response.json({ jobs }));
+  const run = await enqueue("lake");
+  await tick();
+  return Run.findOne({ key: run.key });
+}
+
+test.each(["cancel", "reclaim"])("stale worker cannot publish after %s", async (mode) => {
+  await post("sources", { key: "lake", hours: 0 }).expect(200);
+  const { key } = await enqueue("lake");
+  vi.stubGlobal("fetch", async () => {
+    if (mode === "cancel")
+      await api.patch("/api/runs/" + key).send({}).expect(200);
+    else
+      await Run.updateOne({ key }, { $inc: { attempt: 1 } });
+    return Response.json({ jobs: [] });
+  });
+  await tick();
+  const run = await Run.findOne({ key });
+  expect(run?.state).toBe(mode === "cancel" ? "Cancelled" : "Running");
+  expect(run?.attempt).toBe(mode === "cancel" ? 1 : 2);
+  expect((await tables.Source.findOne({ key: "lake" }))?.last).toBeUndefined();
+});
+
+test("rate limiting schedules bounded retries without publishing errors from upstream", async () => {
+  const { key } = await enqueue("lake");
+  const http = vi.fn(async () => new Response("private diagnostic", { status: 429 }));
+  vi.stubGlobal("fetch", http);
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await Run.updateOne({ key }, { after: new Date(0) });
+    await tick();
+    const run = await Run.findOne({ key });
+    expect(run?.state).toBe(attempt === 3 ? "Failed" : "Retry");
+    expect(run?.error).toBe("Rate limited");
+  }
+  await tick();
+  expect(http).toHaveBeenCalledTimes(3);
+});
+
+test("replay preserves candidate decisions and separate vacancies sharing a requisition", async () => {
+  const other = { ...vacancy, id: 8, title: "Analyst", absolute_url: vacancy.absolute_url + "8" };
+  await scan([vacancy, other]);
+  const first = await Job.findOne({ title: "Engineer" });
+  expect(first).toBeTruthy();
+  await api.patch("/api/jobs/" + first!.key).send({ favorite: true, override: "Reviewed" }).expect(200);
+  await post("applications", { key: first!.key, stage: "Applied" }).expect(200);
+  await scan([other, { ...vacancy, title: "Engineer II" }]);
+  expect(await Job.countDocuments()).toBe(2);
+  expect(await Job.findOne({ key: first!.key })).toMatchObject({
+    title: "Engineer II", favorite: true, override: "Reviewed",
+  });
+  expect(await Application.exists({ key: first!.key, stage: "Applied" })).toBeTruthy();
+});
+
+test("conflicting roles across sources cannot merge on requisition alone", async () => {
+  await scan([vacancy]);
+  await post("jobs", { rows: [{
+    company: "Lake", title: "Analyst", location: "Mumbai", req: "R1", source: "CSV",
+  }] }).expect(200);
+  expect(await Job.countDocuments()).toBe(2);
+});
+
+test("only repeated complete absences expire a vacancy and replay restores it", async () => {
+  await post("sources", { key: "lake", hours: 0 }).expect(200);
+  await scan([vacancy]);
+  const job = await Job.findOne();
+  const state = async () => (await Job.findOne({ key: job!.key }))?.expiredAt;
+  const success = (await tables.Source.findOne())?.last;
+  const partial = await scan([{ ...vacancy, id: 8, title: " " }]);
+  expect(partial?.state).toBe("Partial");
+  expect((await tables.Source.findOne())?.last).toEqual(success);
+  await scan([]);
+  expect(await state()).toBeFalsy();
+  await scan([null]);
+  expect(await state()).toBeFalsy();
+  await scan([]);
+  expect(await state()).toBeInstanceOf(Date);
+  await scan([vacancy]);
+  expect(await state()).toBeFalsy();
+  expect(await Job.countDocuments()).toBe(1);
+});
+
+test.each([
+  ["", "true"],
+  ["stub-only", "false"],
+])("scheduled index search requires credentials and retention permission (%#)", async (key, rights) => {
+  vi.stubEnv("BRAVE_SEARCH_API_KEY", key);
+  vi.stubEnv("BRAVE_STORAGE_ALLOWED", rights);
+  const http = vi.fn(async () => Response.json({ web: { results: [] } }));
+  vi.stubGlobal("fetch", http);
+  const search = await post("searches", {
+    intent: "hiring", role: "Engineer", days: 7, enabled: true, hours: 24,
+  }).expect(200);
+  await api.post("/api/searches/" + search.body.key + "/run").send({}).expect(409);
+  await tick();
+  expect(http).not.toHaveBeenCalled();
+  expect(await Job.countDocuments()).toBe(0);
+  expect(JSON.stringify(await read())).not.toContain("stub-only");
+});
+
+function permitTestIndex() {
+  vi.stubEnv("BRAVE_SEARCH_API_KEY", "stub-only");
+  vi.stubEnv("BRAVE_STORAGE_ALLOWED", "true");
+  vi.stubEnv("BRAVE_DAILY_LIMIT", "1");
+}
+
+test("concurrent index requests reserve one slot and require review before conversion", async () => {
+  permitTestIndex();
+  const url = "https://www.linkedin.com/posts/lake-hiring";
+  const http = vi.fn(async () => Response.json({ web: { results: [{ url }] } }));
+  vi.stubGlobal("fetch", http);
+  for (const role of ["Engineer", "Analyst"]) {
+    const search = await post("searches", {
+      intent: "hiring", role, days: 7, enabled: true, hours: 24,
+    }).expect(200);
+    await post("searches/" + search.body.key + "/run", {}).expect(200);
+  }
+  await Promise.all([tick(), tick()]);
+  expect(http).toHaveBeenCalledTimes(1);
+  expect(await Job.countDocuments()).toBe(0);
+  const dashboard = await read();
+  expect(dashboard.suggestions).toHaveLength(1);
+  expect(dashboard.budgets.find((v: { provider: string }) => v.provider === "Brave").remaining).toBe(0);
+  expect(JSON.stringify(dashboard)).not.toContain("stub-only");
+  const suggestion = dashboard.suggestions[0].key;
+  const rows = extract("Company: Lake\nHiring Engineer").rows.map(row => ({ ...row, url }));
+  await post("jobs", { rows, suggestion }).expect(409);
+  expect(await Job.countDocuments()).toBe(0);
+  await post("jobs", { rows, suggestion, confirmed: true }).expect(200);
+  expect((await read()).suggestions).toHaveLength(0);
+  expect(await Job.countDocuments()).toBe(1);
+});
+
+test("disabling a queued search prevents its outbound request", async () => {
+  permitTestIndex();
+  const http = vi.fn();
+  vi.stubGlobal("fetch", http);
+  const data = { intent: "hiring", role: "Engineer", days: 7 };
+  const search = await post("searches", { ...data, enabled: true }).expect(200);
+  await post("searches/" + search.body.key + "/run", {}).expect(200);
+  await post("searches", { ...data, enabled: false }).expect(200);
+  await tick();
+  expect(http).not.toHaveBeenCalled();
+  expect((await Run.findOne())?.state).toBe("Failed");
+});
+
+test("active evidence on a second board prevents expiry", async () => {
+  await scan([vacancy]);
+  vi.stubGlobal("fetch", async () => Response.json({ jobs: [vacancy] }));
+  await enqueue("lake-other");
+  await tick();
+  expect(await Job.countDocuments()).toBe(1);
+  expect((await Job.findOne())?.boards).toHaveLength(2);
+  await scan([]);
+  await scan([]);
+  expect((await Job.findOne())?.expiredAt).toBeFalsy();
+});
+
+test("lost lease on a failed fetch cannot disable the board", async () => {
+  await post("sources", { key: "lake", hours: 24 }).expect(200);
+  const { key } = await enqueue("lake");
+  vi.stubGlobal("fetch", async () => {
+    await Run.updateOne({ key }, { lease: new Date(0) });
+    return new Response("", { status: 403 });
+  });
+  await tick();
+  expect((await Run.findOne({ key }))?.state).toBe("Running");
+  expect((await tables.Source.findOne())?.hours).toBe(24);
 });

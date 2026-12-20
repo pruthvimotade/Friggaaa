@@ -44,7 +44,7 @@ The score is round(63.8 / 80 × 100) = **80%**. Coverage is **80%** because 80 o
 20. **How is work claimed safely?** A conditional findOneAndUpdate selects pending work or an expired lease and increments its attempt number atomically.
 21. **What if a worker crashes?** After the lease expires another tick can reclaim it. Already-written opportunities use stable keys, so a replay can refresh them.
 22. **Which failures retry?** Temporary unavailability and rate limits get bounded backoff. Blocked, malformed and oversized responses stop. Existing vacancies remain available.
-23. **How are unsafe fetches avoided?** Only the fixed Greenhouse HTTPS endpoint is constructed from a validated token. Redirects are rejected. A pasted URL stays a link for human review.
+23. **How are unsafe fetches avoided?** Each adapter uses a fixed HTTPS host. Board tokens are validated and search runs require separately authorized credentials, retention rights and budget. Redirects are rejected. A pasted URL stays a link for human review.
 24. **How is application history maintained?** A stage update sets current values and pushes a timestamped event in the same document update. Backwards moves or reopening a terminal record require a reason.
 25. **Why separate outreach from application stage?** A reply can ask for clarification while the application stays Applied. The user updates these independently.
 26. **How do templates avoid fabricated claims?** The generator reads the saved candidate, actual matched skills, employer, title and chosen recipient. The user checks the candidate’s own claims and edits before copying.
@@ -52,11 +52,15 @@ The score is round(63.8 / 80 × 100) = **80%**. Coverage is **80%** because 80 o
 28. **What suppresses follow-ups?** Recent activity, inactive stages, a prior reply, a blocked contact or an existing pending draft can suppress reminders. The company-wide contact rule errs on the side of caution.
 29. **How is a 72-hour deadline computed?** Luxon parses the supplied received instant, adds elapsed hours and serializes UTC. 17 December at 13:20 IST is 07:50 UTC. Adding 72 hours gives 20 December at 07:50 UTC.
 30. **Why leave Sunday evening blank?** The exact hour is missing. The candidate can select a time or record the event without a task.
-31. **How are duplicate messages handled?** The sender, subject, body and received instant form a fingerprint. A linked task reuses the same key. Edited copies can have a new identity.
+31. **How are duplicate messages handled?** Pasted messages use a fingerprint of sender, subject, body and received instant. Gmail messages use account and message ID. A linked task reuses the event key.
 32. **How is email content treated?** It is untrusted text. The parser suggests fields without executing instructions, opening links, sending mail or moving the application.
 33. **What makes the tests meaningful?** Supertest exercises actual handlers and MongoDB indexes in an isolated database. Chrome verifies user-visible changes survive refresh. A separate real scan checks assumptions that fixtures can miss.
 34. **How would you scale it?** Add owner-scoped indexes, server-side pagination, incremental read models and separate worker processes. Measure the query plan and latency before adding caches.
 35. **What must change before public deployment?** Add authentication, authorization on every record, TLS, retention controls, backups, monitoring and audited credential handling. Stop serving the entire workspace to one unauthenticated client.
+
+## Debugging discovery
+
+Trace Settings through POST /sources, enqueue, tick, collect, identify and finishSnapshot. For a stale run inspect attempt, state and lease before attributing a health change to it. Compare the last complete checkpoint with recent partial runs. For a missing index request inspect searchBlock, enabled, next, quota and cooldown. Keep keys and raw responses out of logs. The manual link remains available.
 
 ## Practice debugging
 

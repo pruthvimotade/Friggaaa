@@ -45,10 +45,13 @@ For a disposable demo only, set MONGO_URI in .env to `mongodb://127.0.0.1:27017/
 
 ## What to try
 
+- Open **Profile → Resume versions**. Import a text PDF or paste text, review it, attach GitHub evidence and save. Select a job and analyze that version. Editing creates a new snapshot. See [optional local AI](docs/INTEGRATIONS.md).
+
 - [Four-minute demonstration](docs/DEMO.md) including a two-role post and a timezone-aware assessment.
-- Save search links, map CSV columns, enter a vacancy manually or configure a permitted Greenhouse board under Settings. The fixture and failure sources are simulations.
+- Save search links, map CSV columns, enter a vacancy manually or configure a permitted Greenhouse, Lever or Ashby board under Settings. See [provider setup](docs/INTEGRATIONS.md) for identifiers, limits and the optional, disabled-by-default Brave index. The fixture and failure sources are simulations.
 - Inspect six scoring components, failed cutoffs, unknown facts, source links and possible duplicates. Edit Profile to recalculate.
 - Manage company notes, professional contacts, draft versions and Kanban stages. No action sends mail.
+- [Connect Gmail optionally](docs/INTEGRATIONS.md) in Inbox to review selected recruitment messages. Export an approved draft from Outreach only after checking the saved text, sender and recipient.
 - Review pasted recruitment messages, choose an application, confirm or correct the time and check the agenda. Export tasks and opportunities as JSON in Settings.
 
 ## Engineering
@@ -75,13 +78,17 @@ npm run build
 npm start
 ```
 
-Production serves the client and API on [port 4100](http://127.0.0.1:4100). Tests need local MongoDB on 27017. Browser QA reserves port 4104 and uses installed Chrome. The latest suite passed 32 tests with zero failures or skips. See [verification results](docs/TESTING.md) for the latest counts, live scan and clean-install checks.
+Production serves the client and API on [port 4100](http://127.0.0.1:4100). Tests need local MongoDB on 27017. Browser QA reserves port 4104 and uses installed Chrome. The Stage 1 suite includes 70 tests. Database-backed tests and Chrome verification still require a local run. See [verification results](docs/TESTING.md) for the latest counts, live scan and clean-install checks.
+
+## Discovery and review
+
+Use Settings to run or schedule a board, inspect request budgets and review failures. Discover keeps manual search available and requires opt-in for automation. Indexed links stay pending until review. A vacancy expires only after repeated complete absences across its observed boards. See [database compatibility](docs/DATABASE.md) and [implementation status](docs/IMPLEMENTATION_STATUS.md).
 
 ## Boundaries and next work
 
 Use on a trusted machine only. No authentication, tenant isolation or encrypted application storage. Never publish the running service or commit private exports. Pasted job descriptions persist locally. Message analysis retains a short excerpt, metadata and extracted evidence after approval.
 
-Extraction is rule-based. Verify vague dates, multiple roles, eligibility and application channels. No social scraping, automatic application, Gmail sync, paid contact enrichment, AI inference or external sending. Search links depend on the search engine. Live boards depend on network access and publisher permissions. The dashboard fetches the full local dataset with client-side pagination. Larger datasets need server-side filtering, incremental updates, indexed joins and separate workers. Add owner isolation and authentication before hosting.
+Email extraction is rule-based. Verify vague dates, multiple roles, eligibility and application channels. No social scraping, automatic application or external sending. Gmail access, local AI and contact providers are optional. Search links depend on the search engine. Live boards depend on network access and publisher permissions. The dashboard fetches the full local dataset with client-side pagination. Larger datasets need server-side filtering, incremental updates, indexed joins and separate workers. Add owner isolation and authentication before hosting.
 
 Codex implemented and tested this version. Earlier CodeZero planning material is recorded separately in [the evidence log](docs/CODEZERO_EXPERIENCE.md). The employer’s 3–5 genuine extension activities still require supporting evidence.
 
