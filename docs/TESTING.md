@@ -1,24 +1,36 @@
 # Verification record
 
-## Stage 3 · Company and contact intelligence
+## Current working-tree verification · 20 December 2026
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | Passed |
+| `npm run lint` | Passed |
+| `npm test` | 101 passed across 7 files |
+| `npm run build` | Passed |
+| `npm run test:e2e` | Passed: four viewport navigation checks, workflow journey, outage recovery, discovery replay and calendar `.ics` download |
+
+E2E used Chrome and a disposable local MongoDB database, which the harness removed afterward. Provider credentials and live external services were not used. Build completes with dependency directive/annotation warnings and a large-client-chunk warning. The two HTTP 503 console messages in E2E are the deliberate outage/retry test. These results supersede the earlier blocked attempts below.
+
+## Historical Stage 3 · Company and contact intelligence
 
 Typecheck, lint and build exited 0. Vite warned about the 1,013.16 kB minified client bundle. `npm test` exited 1 with 49 passing and 40 skipped out of 89. All 11 new provider fixture tests passed. Local MongoDB setup returned `connect EPERM 127.0.0.1:27017` before the workflow suite could start, including the new approval, quota, deduplication and invalid-address suppression case.
 
-Run `npm test` locally with MongoDB and check for 89 passes. Browser E2E was not run after the setup failure. Check the Companies and Contacts manual fallback with both providers disabled. No live provider calls were made.
+At this historical snapshot, `npm test` was expected to reach 89 cases with MongoDB available; browser E2E had not run after the setup failure. No live provider calls were made. Current results are in the first section.
 
-## Stage 2 · Resume versions and matching
+## Historical Stage 2 · Resume versions and matching
 
 Typecheck, lint and build passed. The main client bundle was 1,008.71 kB minified and Vite warned about chunk size. `npm test` exited 1 with 38 passed and 39 skipped out of 77. The MongoDB setup hook returned `connect EPERM 127.0.0.1:27017`. The six new offline tests passed for PDF handling, version identity, project evidence, matching, consent, fallback and stubbed embeddings. The new resume API lifecycle test was among the 39 blocked cases.
 
-Run `npm test` locally with MongoDB available and check for 77 passing tests. Browser QA was not rerun after the setup failure. Manually check Profile with a text-based PDF, save two versions, switch versions, compare a vacancy and delete one version. Verify local Ollama separately if configured. The earlier user-verified 70-test result applies only to Stage 1.
+At this historical snapshot, the 77-case suite was blocked by MongoDB setup. Browser QA was not rerun. The earlier user-verified 70-test result applies only to Stage 1.
 
-## Stage 1 implementation · 20 December 2026
+## Historical Stage 1 implementation · 20 December 2026
 
 **User-verified local result** — After implementation, the user ran `npm test` in VS Code and reported **70 passed, 0 failed, 0 skipped**. This covers the unit, provider and MongoDB workflow suites. Browser verification is separate.
 
-**Latest isolated E2E attempt** — `npm run test:e2e` exited 1 in the agent environment. The client and server built, then the MongoDB preflight in qa.mjs returned `connect EPERM 127.0.0.1:27017`. The harness stopped before seeding, starting the QA server, opening Chrome or capturing screenshots.
+**Earlier isolated E2E attempt** — `npm run test:e2e` exited 1 in the agent environment. The client and server built, then the MongoDB preflight in qa.mjs returned `connect EPERM 127.0.0.1:27017`. The harness stopped before seeding, starting the QA server, opening Chrome or capturing screenshots. The current successful run is recorded above.
 
-The user reported **46 passed, 9 failed, 0 skipped** locally before implementation (55 tests). The agent baseline below ran in a different environment. The current suite retains those 55 tests and adds 15 cases. No assertion was removed, skipped or relaxed.
+The user reported **46 passed, 9 failed, 0 skipped** locally before implementation (55 tests). The agent baseline below ran in a different environment. At that point, the Stage 1 suite retained those 55 tests and added 15 cases. No assertion was removed, skipped or relaxed. Later additions bring the current suite to 101 passing tests.
 
 | Command | Exit | Post-implementation result in agent environment |
 |---|---|---|

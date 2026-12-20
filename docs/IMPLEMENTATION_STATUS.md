@@ -1,5 +1,21 @@
 # OpportunityOS implementation status
 
+## Current stage delivery · 20 December 2026
+
+The approved Stage 1–7 work item is marked done. Source review and current verification show that the work is not uniformly complete: Stage 6 remains local-only and does not provide authenticated, owner-scoped accounts or a safe shared-hosting boundary.
+
+| Stage | Current implementation |
+|---|---|
+| 1 · Discovery | Permitted Greenhouse, Lever and Ashby adapters, simulations, opt-in schedules, manual search, source evidence and reviewed imports. Live-provider behavior remains unverified. |
+| 2 · Resume intelligence | Reviewed resume snapshots, common text-based PDF extraction, candidate-provided evidence and optional local semantic matching. Scanned/encrypted PDFs and OCR are unsupported. |
+| 3 · Company and contact intelligence | Reviewed company/contact enrichment, optional provider queries, limits, deduplication and address verification. Live-provider behavior remains unverified. |
+| 4 · Gmail workflows | Optional OAuth and selected-message review, draft export and suggested transitions. No automatic sending or stage changes; live Google behavior remains unverified. |
+| 5 · Calendar and productivity | Timezone-aware agenda, configurable in-app reminders and ranked daily priorities. Individual approved deadlines can now be downloaded as `.ics` events, with the configured reminder threshold. |
+| 6 · Account isolation and deployment | Partial: database namespace validation, loopback binding, local-host/origin checks, security headers and API rate limiting protect the local single-candidate app. Authentication, owner-scoped data and shared-hosting isolation are absent; do not expose it to a network. |
+| 7 · Planning and analytics | Analytics and reviewable application/follow-up assistance are present. Suggestions remain candidate-controlled and do not send messages or change application stages. |
+
+See [SETUP_CHECK.md](../SETUP_CHECK.md) for the current working-tree verification. This status is distinct from the original audit snapshot and does not imply that every SRS item is complete.
+
 ## Stage 4 · FR-07 through FR-11
 
 Inbox supports optional Google consent, on-demand recruitment headers, selected-message extraction, known-sender reply detection and reviewed event or task creation. Thread, employer and requisition clues suggest an application. An ambiguous association requires selection. Stage and outreach suggestions are separate candidate actions. Follow-up dates use the task editor. Approved saved drafts can be copied to Gmail after a second confirmation. No sending, unattended sync, attachment export or automatic stage changes. Live Google behavior remains unverified.
@@ -10,13 +26,13 @@ The Companies and Contacts editors now support domain suggestions, optional Hunt
 
 ## Stage 2 · Resume intelligence
 
-FR-01 and FR-14 now include reviewed resume versions and candidate-provided GitHub evidence in Profile. FR-04 retains the existing hard rules and weighted score alongside separate offline or optional local semantic comparison. FR-05 and FR-12 use stored company evidence and application counts for preparation, with resume-specific gaps and questions. The reported 70-test local pass predates this change.
+FR-01 and FR-14 now include reviewed resume versions and candidate-provided GitHub evidence in Profile. FR-04 retains the existing hard rules and weighted score alongside separate offline or optional local semantic comparison. FR-05 and FR-12 use stored company evidence and application counts for preparation, with resume-specific gaps and questions. Current full-suite results are recorded in [TESTING.md](TESTING.md).
 
 The PDF parser handles common literal and hexadecimal text in uncompressed or Flate streams. Check extraction order and characters before saving. Custom font maps, encryption, image scans and OCR are unsupported. Paste corrected text when needed. The tool does not verify achievements, perform external company research or attach resumes to outgoing messages.
 
-## Stage 1 update · 20 December 2026
+## Historical Stage 1 discovery audit · 20 December 2026
 
-This section supersedes the discovery rows in the original Stage 0 matrix below. [Current verification](TESTING.md) records 32 passing cases and 38 blocked database cases. Stage 2 has not started.
+This section records the Stage 1 implementation snapshot. Its verification counts and the initial discovery matrix below are historical; later stages and the current verification are summarized above and in [TESTING.md](TESTING.md).
 
 | SRS | Current implementation | Evidence and gaps |
 |---|---|---|
@@ -31,7 +47,7 @@ This section supersedes the discovery rows in the original Stage 0 matrix below.
 
 Stage 0 · 20 December 2026 · [SRS v1.1](../OpportunityOS_SRS.md) · working tree at 525686b plus test isolation changes.
 
-## Unresolved P0 items in recommended order
+## Original audit P0 findings (re-evaluate against current implementation)
 
 1. **Protect distinct openings and candidate decisions.** server/jobs.ts ingest can match shared requisitions across sources without checking title or location. Its key for a requisition without an external ID omits the role. Two roles with one requisition can collapse. A changed requisition can split a stable external ID. Require corroboration and a review path for conflicts. Test all three cases before expanding providers.
 2. **Make freshness trustworthy.** server/worker.ts tick updates Source.last even after partial ingestion and writes source health without checking the final lease update succeeded. Current Job.lastSeen cannot explain which source was complete. Keep partial, cancelled and failed scans from expiring records or advancing success.
@@ -175,7 +191,7 @@ Each location is a file and symbol or route. In the tables, T numbers refer to t
 | FR-10.5 | P0 | Implemented | [client/schedule.tsx](../client/schedule.tsx) `TaskEditor` | B | Deadline, priority, source, completion, checklist, dependencies and notes |
 | FR-10.6 | P0 | Implemented | [client/schedule.tsx](../client/schedule.tsx) `Agenda` | B | Calendar and task status views |
 | FR-10.7 | P0 | Implemented | [client/main.tsx](../client/main.tsx) `App` | S | Configurable in-app reminder window |
-| FR-10.8 | P1 | Missing | [client/schedule.tsx](../client/schedule.tsx) `Agenda` | S | Calendar file export absent |
+| FR-10.8 | P1 | Implemented | [client/schedule.tsx](../client/schedule.tsx) `Tasks` | U,B | Confirmed task deadlines download as escaped, UTF-8-folded `.ics` events with the configured reminder threshold |
 | FR-10.9 | P2 | Missing | [client/main.tsx](../client/main.tsx) `App` | S | No consented external reminder delivery |
 
 ## FR-11 · Follow-up
@@ -226,7 +242,7 @@ Each location is a file and symbol or route. In the tables, T numbers refer to t
 | FR-14.3 | P0 | Implemented | [server/reset.ts](../server/reset.ts) `connect` | S | Demo-only confirmed reset guard inspected, never run |
 | FR-14.4 | P0 | Partial | [client/discover.tsx](../client/discover.tsx) `Review` | S | Local approval controls; no configurable retention/privacy settings |
 | FR-14.5 | P1 | Partial | [shared/domain.ts](../shared/domain.ts) `profile` | S | Single resume version, no variant recommendations |
-| FR-14.6 | P1 | Missing | [client/schedule.tsx](../client/schedule.tsx) `Agenda` | S | Calendar export pending |
+| FR-14.6 | P1 | Implemented | [client/schedule.tsx](../client/schedule.tsx) `Tasks` | U,B | Individual approved task export as `.ics`; no bulk export |
 | FR-14.7 | P1 | Missing | [shared/domain.ts](../shared/domain.ts) `profile` | S | GitHub URL only, no project mapping |
 | FR-14.8 | P1 | Partial | [server/app.ts](../server/app.ts) `analyze` | B | Company match only, no recruiter thread reconciliation |
 | FR-14.9 | P1 | Missing | [server/db.ts](../server/db.ts) `Run` | S | No provider usage accounting |

@@ -17,9 +17,11 @@ import {
   fmt,
   Empty,
 } from "./ui";
+import { ics, priorities } from "../shared/calendar";
 const priority = ["High", "Normal", "Low"];
 export function Tasks({ rows }: { rows: Row[] }) {
-  const { open, save, d } = useOS();
+  const { open, save, d } = useOS(),
+    reminderHours = Number(d.profile.remindHours ?? 24);
   return (
     <>
       {!rows.length && <Empty>No tasks in this view.</Empty>}
@@ -48,6 +50,29 @@ export function Tasks({ rows }: { rows: Row[] }) {
               <br />
               {due.toFormat("h:mm a")}
             </p>
+            <a
+              className="outline"
+              aria-label={`Export ${t.title} as calendar event`}
+              href={
+                "data:text/calendar;charset=utf-8," +
+                encodeURIComponent(
+                  ics(
+                    {
+                      key: String(t.key),
+                      title: String(t.title),
+                      due: String(t.due),
+                    },
+                    reminderHours,
+                  ),
+                )
+              }
+              download={
+                (t.title.replace(/[^a-z0-9._-]+/gi, "-").slice(0, 60) ||
+                  "opportunity-task") + ".ics"
+              }
+            >
+              Export .ics
+            </a>
           </div>
         );
       })}
@@ -86,6 +111,11 @@ export function Agenda() {
     [day, pick] = useState(""),
     [filter, show] = useState("Open"),
     [level, select] = useState("");
+  const todayPriorities = priorities(
+    d.tasks.map((task: Row) => ({ ...task, due: String(task.due) })),
+    zone,
+    Number(d.profile.remindHours ?? 24),
+  ).today.slice(0, 5);
   const tasks = d.tasks
     .filter(
       (t) =>
@@ -108,6 +138,10 @@ export function Agenda() {
           + Task
         </button>
       </div>
+      <section>
+        <h2>Today's priorities</h2>
+        <Tasks rows={todayPriorities} />
+      </section>
       <div className="grid2">
         <section>
           <h2>

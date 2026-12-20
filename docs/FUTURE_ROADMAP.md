@@ -1,6 +1,6 @@
 # OpportunityOS roadmap
 
-**Stage 1 implementation update** · Discovery code and tests are in the working tree. Follow the [current verification checklist](TESTING.md) for the expanded 70-test suite and Chrome run. The Stage 0 counts below are historical. Stages 2–7 remain planned.
+**Delivery update** · Stages 1–5 and 7 have local implementations. Stage 6 remains partial: authentication and owner-scoped records are not implemented, so shared hosting is not safe. See [current implementation status](IMPLEMENTATION_STATUS.md) and [verification](TESTING.md). The table below is the original SRS backlog, not the status of the approved Stage 1–7 work item.
 
 [Stage 0 evidence](IMPLEMENTATION_STATUS.md) · [Execution gates](DEVELOPMENT_PLAN.md)
 

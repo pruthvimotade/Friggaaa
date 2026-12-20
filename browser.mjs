@@ -105,6 +105,14 @@ try {
   assert(await p.locator("[name=job]").inputValue());
   await click("Confirm and create task");
   await p.waitForURL("**/Calendar");
+  await p.getByRole("heading", { name: "Today's priorities" }).waitFor();
+  const [calendarDownload] = await Promise.all([
+    p.waitForEvent("download"),
+    p.getByRole("link", { name: /Export .* as calendar event/ })
+      .first()
+      .click(),
+  ]);
+  assert(calendarDownload.suggestedFilename().endsWith(".ics"));
   await p.reload();
   await p
     .getByText(company + " assessment", { exact: true })

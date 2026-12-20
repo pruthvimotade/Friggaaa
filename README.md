@@ -52,7 +52,7 @@ For a disposable demo only, set MONGO_URI in .env to `mongodb://127.0.0.1:27017/
 - Inspect six scoring components, failed cutoffs, unknown facts, source links and possible duplicates. Edit Profile to recalculate.
 - Manage company notes, professional contacts, draft versions and Kanban stages. No action sends mail.
 - [Connect Gmail optionally](docs/INTEGRATIONS.md) in Inbox to review selected recruitment messages. Export an approved draft from Outreach only after checking the saved text, sender and recipient.
-- Review pasted recruitment messages, choose an application, confirm or correct the time and check the agenda. Export tasks and opportunities as JSON in Settings.
+- Review pasted recruitment messages, choose an application, confirm or correct the time and check the agenda. Use Calendar for ranked daily priorities and download confirmed task deadlines as `.ics` events. Export tasks and opportunities as JSON in Settings.
 
 ## Engineering
 
@@ -78,7 +78,7 @@ npm run build
 npm start
 ```
 
-Production serves the client and API on [port 4100](http://127.0.0.1:4100). Tests need local MongoDB on 27017. Browser QA reserves port 4104 and uses installed Chrome. The Stage 1 suite includes 70 tests. Database-backed tests and Chrome verification still require a local run. See [verification results](docs/TESTING.md) for the latest counts, live scan and clean-install checks.
+Production serves the client and API on [port 4100](http://127.0.0.1:4100). Tests need local MongoDB on 27017. Browser QA reserves port 4104 and uses installed Chrome. The current working-tree suite has 101 passing tests and the Chrome journey passes; live-provider behavior remains separate. See [verification results](docs/TESTING.md) for current and historical results.
 
 ## Discovery and review
 

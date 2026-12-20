@@ -1,10 +1,10 @@
 # Development plan
 
-**Stage 1 implementation update** · Discovery code and tests are in the working tree. Follow the [current verification checklist](TESTING.md) for the expanded 70-test suite and Chrome run. The Stage 0 counts below are historical. Stages 2–7 remain planned.
+**Implementation update** · Stages 1–5 and 7 have local implementations. Stage 6 remains partial: the app is restricted to local single-candidate use and does not implement authentication or owner-scoped records. See the [current stage status](IMPLEMENTATION_STATUS.md) and [verification record](TESTING.md); the plan below is the original roadmap.
 
 [Baseline](TESTING.md) · [Gap register](IMPLEMENTATION_STATUS.md) · [Roadmap](FUTURE_ROADMAP.md)
 
-## Stage 0 handoff
+## Original Stage 0 handoff (historical)
 
 Static audit and baseline recording are complete. Release verification is blocked. Restore loopback MongoDB and tsx IPC access in a permitted test environment and rerun `npm test` and `npm run test:e2e`. Expect all 32 current cases to execute and Chrome to complete four widths, the workflow and intentional outage recovery. Check for a new isolated capture directory and unchanged earlier captures. Run T18 separately in a clean checkout. Preserve both failed and successful evidence. Keep the working database out of every test.
 
