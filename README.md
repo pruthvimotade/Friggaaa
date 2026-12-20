@@ -10,19 +10,55 @@ Discover smarter. Apply strategically. Never miss a deadline.
 
 
 
+## 🖼️ Product Tour
 
-Submitted for the Frigga Cloud Labs Software Developer Intern technical assessment
-<img width="1710" height="1112" alt="image" src="https://github.com/user-attachments/assets/891265c7-2e54-42c2-b840-d414da88de9d" />
-<img width="1710" height="1112" alt="image" src="https://github.com/user-attachments/assets/7dab8bed-8fc0-4ee0-a15e-7b608ce7ec80" />
-<img width="1710" height="1112" alt="image" src="https://github.com/user-attachments/assets/9941ac83-36cd-494c-aede-954a32072a45" />
-<img width="1710" height="1112" alt="image" src="https://github.com/user-attachments/assets/17921c9b-5b8b-4d41-8cbd-47f1036e2331" />
-<img width="1710" height="1112" alt="image" src="https://github.com/user-attachments/assets/f921d13a-c00a-4b05-ad4c-54ac94b179f3" />
-<img width="1710" height="1112" alt="image" src="https://github.com/user-attachments/assets/26e24040-e33e-4185-9e1b-b8d5e84c8d27" />
-<img width="1710" height="1112" alt="image" src="https://github.com/user-attachments/assets/5a534d84-564c-4ea4-a06d-ab68b90f4df0" />
-<img width="1710" height="1112" alt="image" src="https://github.com/user-attachments/assets/98c1142d-0d7b-45c1-90c4-0ba4873a2d20" />
-<img width="1710" height="1112" alt="image" src="https://github.com/user-attachments/assets/f3e2d473-2b35-4c98-a27e-dff8d299aa29" />
-<img width="1710" height="1112" alt="image" src="https://github.com/user-attachments/assets/1f3d7cef-ebd4-40dd-882e-559aa814a828" />
-<img width="1710" height="1112" alt="image" src="https://github.com/user-attachments/assets/3c1aa1b2-3118-413e-a509-d432c4147dcc" />
+<table>
+  <tr>
+    <td width="50%">
+      <img src="https://github.com/user-attachments/assets/891265c7-2e54-42c2-b840-d414da88de9d" width="100%" />
+    </td>
+    <td width="50%">
+      <img src="https://github.com/user-attachments/assets/7dab8bed-8fc0-4ee0-a15e-7b608ce7ec80" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td>
+      <img src="https://github.com/user-attachments/assets/9941ac83-36cd-494c-aede-954a32072a45" width="100%" />
+    </td>
+    <td>
+      <img src="https://github.com/user-attachments/assets/17921c9b-5b8b-4d41-8cbd-47f1036e2331" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td>
+      <img src="https://github.com/user-attachments/assets/f921d13a-c00a-4b05-ad4c-54ac94b179f3" width="100%" />
+    </td>
+    <td>
+      <img src="https://github.com/user-attachments/assets/26e24040-e33e-4185-9e1b-b8d5e84c8d27" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td>
+      <img src="https://github.com/user-attachments/assets/5a534d84-564c-4ea4-a06d-ab68b90f4df0" width="100%" />
+    </td>
+    <td>
+      <img src="https://github.com/user-attachments/assets/98c1142d-0d7b-45c1-90c4-0ba4873a2d20" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td>
+      <img src="https://github.com/user-attachments/assets/f3e2d473-2b35-4c98-a27e-dff8d299aa29" width="100%" />
+    </td>
+    <td>
+      <img src="https://github.com/user-attachments/assets/1f3d7cef-ebd4-40dd-882e-559aa814a828" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="https://github.com/user-attachments/assets/3c1aa1b2-3118-413e-a509-d432c4147dcc" width="75%" />
+    </td>
+  </tr>
+</table>
 
  --></div>📑 Table of Contents
 1. Assessment Requirements Map
